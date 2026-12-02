@@ -10,7 +10,17 @@ import { UPLOAD_DIR } from './lib.js';
 
 const SUPABASE_URL = (process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || '').replace(/\/$/, '');
 // Clave secreta (service_role o la nueva sb_secret_…). La clave pública/anon NO sirve para el servidor.
-const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SECRET_KEY || '';
+const RAW_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SECRET_KEY || '';
+// Beim Kopieren in Render landen oft Leerzeichen, Zeilenumbrüche oder Anführungszeichen mit in der Variable
+const SUPABASE_KEY = RAW_KEY.trim().replace(/^["']|["']$/g, '').trim();
+
+/** Form der Supabase-Schlüssel ohne den Schlüssel selbst preiszugeben (für Fehlermeldungen). */
+export function keyShape() {
+  const k = SUPABASE_KEY;
+  const kind = k.startsWith('sb_secret_') ? 'sb_secret' : k.startsWith('sb_publishable_') ? 'sb_publishable'
+    : /^eyJ[\w-]+\.[\w-]+\.[\w-]+$/.test(k) ? 'jwt' : 'unknown';
+  return `key=${kind}, len=${k.length}, trimmed=${RAW_KEY !== k}`;
+}
 const BUCKET = process.env.SUPABASE_BUCKET ?? 'froobie-photos';
 const isPublicKey = SUPABASE_KEY.startsWith('sb_publishable_');
 if (isPublicKey) {
@@ -46,7 +56,7 @@ export async function saveFile(name: string, data: Buffer, contentType: string):
       headers: { ...authHeaders(), 'Content-Type': contentType, 'x-upsert': 'true' },
       body: new Uint8Array(data),
     });
-    if (!res.ok) throw new Error(`Supabase upload failed: ${res.status} ${await res.text()}`);
+    if (!res.ok) throw new Error(`Supabase upload failed: ${res.status} ${await res.text()} (${keyShape()})`);
   } else {
     await fs.writeFile(path.join(UPLOAD_DIR, name), data);
   }
