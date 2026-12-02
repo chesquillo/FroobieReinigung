@@ -42,6 +42,21 @@ model Machine {
   records      CleaningRecord[]
   incidents    Incident[]
   maintenance  MaintenanceLog[]
+  molds        MoldType[]
+}
+
+// Formen (z. B. Eisformen) einer Maschine/Station: Typ, Fassungsvermögen, Anzahl, Regalplatz (Aufkleber)
+model MoldType {
+  id         Int      @id @default(autoincrement())
+  machineId  Int
+  machine    Machine  @relation(fields: [machineId], references: [id], onDelete: Cascade)
+  name       String
+  capacityMl Int?     // Fassungsvermögen pro Form in ml
+  quantity   Int?     // Anzahl vorhandener Formen
+  shelfLabel String?  // Regalplatz laut Aufkleber, z. B. "Regal A – Fach 2"
+  photoUrl   String?
+  order      Int      @default(0)
+  createdAt  DateTime @default(now())
 }
 
 model CleaningPlan {

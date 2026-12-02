@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { api, ApiError, compressImage, type Incident, type User } from './api';
+import { api, ApiError, compressImage, type Incident, type MoldType, type User } from './api';
 import i18n, { LANGUAGES } from './i18n';
 
 // ---------- Sesión ----------
@@ -298,4 +298,27 @@ export function useLoad<T>(url: string | null, deps: unknown[] = []) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [url, tick, ...deps]);
   return { data, error, reload: () => setTick((x) => x + 1) };
+}
+
+/** Formen einer Maschine (nur Anzeige): Foto, Fassungsvermögen, Anzahl, Regalplatz. */
+export function MoldList({ molds }: { molds: MoldType[] }) {
+  const { t } = useTranslation();
+  if (!molds.length) return null;
+  return (
+    <div className="card">
+      <h2 style={{ marginTop: 0 }}>🍦 {t('molds')}</h2>
+      <p className="small muted">{t('moldsHint')}</p>
+      <div className="mold-grid">
+        {molds.map((md) => (
+          <div key={md.id} className="mold">
+            {md.photoUrl ? <img src={md.photoUrl} alt={md.name} /> : <div className="mold-ph">🍦</div>}
+            <strong>{md.name}</strong>
+            {md.capacityMl != null && <span>{t('capacity')}: <b>{md.capacityMl} ml</b></span>}
+            {md.quantity != null && <span>{t('quantity')}: {md.quantity}</span>}
+            {md.shelfLabel && <span className="badge blue">🏷 {md.shelfLabel}</span>}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
 }

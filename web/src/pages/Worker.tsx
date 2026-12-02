@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { api, type Incident, type Machine, type MaintenanceLog, type Task, type User } from '../api';
-import { IncidentForm, Loading, Modal, SignaturePad, StatusBadge, useAuth, useErrorText, useLoad, useToast } from '../components';
+import { api, type Incident, type Machine, type MaintenanceLog, type MoldType, type Task, type User } from '../api';
+import { IncidentForm, Loading, Modal, MoldList, SignaturePad, StatusBadge, useAuth, useErrorText, useLoad, useToast } from '../components';
 import { formatDate, formatDateTime, LANGUAGES } from '../i18n';
 
 // ---------- Inicio: máquinas de hoy ----------
@@ -104,6 +104,7 @@ interface MachineDetail {
   machine: Machine;
   date: string;
   tasks: Task[];
+  molds: MoldType[];
   openIncidents: Incident[];
   maintenance: MaintenanceLog[];
   recentRecords: { id: number; date: string; completedAt: string; status: string; wasStrict: boolean; user: string }[];
@@ -206,6 +207,8 @@ export function MachinePage() {
           )}
         </div>
       ))}
+
+      <MoldList molds={data.molds ?? []} />
 
       {data.openIncidents.length > 0 && (
         <>

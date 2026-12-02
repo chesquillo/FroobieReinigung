@@ -279,3 +279,31 @@ describe('Reinigung löschen (nur Admin, mit Grund, Audit-Trail)', () => {
     expect(res.json().length).toBeGreaterThan(0);
   });
 });
+
+describe('Formen (Fassungsvermögen, Regalplatz)', () => {
+  let machineId = 0;
+  let moldId = 0;
+  it('admin creates a mold type', async () => {
+    const list = await app.inject({ method: 'GET', url: '/api/machines', headers: { cookie: adminCookie } });
+    machineId = list.json().machines[0].id;
+    const res = await app.inject({ method: 'POST', url: `/api/machines/${machineId}/molds`, headers: { cookie: adminCookie }, payload: { name: 'Rundform', capacityMl: 90, quantity: 12, shelfLabel: 'Regal A – Fach 1' } });
+    expect(res.statusCode).toBe(200);
+    moldId = res.json().id;
+  });
+  it('worker cannot create molds', async () => {
+    const res = await app.inject({ method: 'POST', url: `/api/machines/${machineId}/molds`, headers: { cookie: workerCookie }, payload: { name: 'X' } });
+    expect(res.statusCode).toBe(403);
+  });
+  it('worker sees molds on the machine page', async () => {
+    const res = await app.inject({ method: 'GET', url: `/api/machines/${machineId}`, headers: { cookie: workerCookie } });
+    expect(res.json().molds[0]).toMatchObject({ name: 'Rundform', capacityMl: 90, shelfLabel: 'Regal A – Fach 1' });
+  });
+  it('admin updates and deletes, both in the audit log', async () => {
+    const up = await app.inject({ method: 'PATCH', url: `/api/molds/${moldId}`, headers: { cookie: adminCookie }, payload: { capacityMl: 100 } });
+    expect(up.json().capacityMl).toBe(100);
+    const del = await app.inject({ method: 'DELETE', url: `/api/molds/${moldId}`, headers: { cookie: adminCookie } });
+    expect(del.statusCode).toBe(200);
+    const logs = await prisma.auditLog.findMany({ where: { action: { in: ['MOLD_UPDATE', 'MOLD_DELETE'] } } });
+    expect(logs.length).toBe(2);
+  });
+});

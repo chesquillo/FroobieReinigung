@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, NavLink, Outlet, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { api, compressImage, type Incident, type Machine, type MaintenanceLog, type Plan, type Task, type User } from '../api';
+import { api, compressImage, type Incident, type Machine, type MaintenanceLog, type MoldType, type Plan, type Task, type User } from '../api';
 import { Loading, Modal, StatusBadge, useAuth, useErrorText, useLoad, useToast } from '../components';
 import { formatDate, formatDateTime, LANGUAGES, weekdayNames } from '../i18n';
 
@@ -271,7 +271,7 @@ export function MachineAdminPage() {
   const navigate = useNavigate();
   const toast = useToast();
   const errText = useErrorText();
-  const { data, reload } = useLoad<{ machine: Machine }>(`/machines/${id}`);
+  const { data, reload } = useLoad<{ machine: Machine; molds: MoldType[] }>(`/machines/${id}`);
   const plans = useLoad<Plan[]>(`/machines/${id}/plans`);
   const [form, setForm] = useState<MachineForm | null>(null);
   const [editingPlan, setEditingPlan] = useState<Plan | null>(null);
@@ -377,6 +377,8 @@ export function MachineAdminPage() {
           </div>
         </div>
       </div>
+
+      <MoldsEditor machineId={m.id} molds={data.molds ?? []} onChange={reload} />
 
       <div className="row between mt">
         <h2 style={{ margin: 0 }}>{t('cleaningPlans')}</h2>
@@ -969,5 +971,114 @@ export function ReportsPage() {
         ))}
       </div>
     </>
+  );
+}
+
+// ---------- Formen (Typ, Fassungsvermögen, Anzahl, Regalplatz) ----------
+type MoldForm = { name: string; capacityMl: string; quantity: string; shelfLabel: string };
+const emptyMold: MoldForm = { name: '', capacityMl: '', quantity: '', shelfLabel: '' };
+const toPayload = (f: MoldForm) => ({
+  name: f.name,
+  capacityMl: f.capacityMl === '' ? null : Number(f.capacityMl),
+  quantity: f.quantity === '' ? null : Number(f.quantity),
+  shelfLabel: f.shelfLabel.trim() || null,
+});
+
+function MoldsEditor({ machineId, molds, onChange }: { machineId: number; molds: MoldType[]; onChange: () => void }) {
+  const { t } = useTranslation();
+  const toast = useToast();
+  const errText = useErrorText();
+  const [editing, setEditing] = useState<number | 'new' | null>(null);
+  const [form, setForm] = useState<MoldForm>(emptyMold);
+  const [error, setError] = useState('');
+
+  const start = (md?: MoldType) => {
+    setError('');
+    setEditing(md ? md.id : 'new');
+    setForm(md ? { name: md.name, capacityMl: md.capacityMl?.toString() ?? '', quantity: md.quantity?.toString() ?? '', shelfLabel: md.shelfLabel ?? '' } : emptyMold);
+  };
+
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    try {
+      if (editing === 'new') await api.post(`/machines/${machineId}/molds`, toPayload(form));
+      else await api.patch(`/molds/${editing}`, toPayload(form));
+      setEditing(null);
+      toast(t('saved'));
+      onChange();
+    } catch (err) {
+      setError(errText(err));
+    }
+  };
+
+  const uploadPhoto = async (id: number, input: HTMLInputElement) => {
+    const f = input.files?.[0];
+    input.value = '';
+    if (!f) return;
+    try {
+      const fd = new FormData();
+      fd.append('photo', await compressImage(f), 'mold.jpg');
+      await api.post(`/molds/${id}/photo`, fd);
+      toast(t('saved'));
+      onChange();
+    } catch (err) {
+      setError(errText(err));
+    }
+  };
+
+  const set = (k: keyof MoldForm) => (e: React.ChangeEvent<HTMLInputElement>) => setForm({ ...form, [k]: e.target.value });
+
+  return (
+    <div className="card mt">
+      <div className="row between">
+        <h2 style={{ margin: 0 }}>🍦 {t('molds')}</h2>
+        <button className="btn small" onClick={() => start()}>+ {t('addMold')}</button>
+      </div>
+      {error && <div className="alert error mt">{error}</div>}
+      {editing !== null && (
+        <form onSubmit={save} className="mt">
+          <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 10 }}>
+            <label className="field"><span>{t('moldName')}</span><input required maxLength={100} value={form.name} onChange={set('name')} /></label>
+            <label className="field"><span>{t('capacityPerMold')}</span><input type="number" min={1} inputMode="numeric" value={form.capacityMl} onChange={set('capacityMl')} /></label>
+            <label className="field"><span>{t('quantity')}</span><input type="number" min={0} inputMode="numeric" value={form.quantity} onChange={set('quantity')} /></label>
+            <label className="field"><span>{t('shelfLabel')}</span><input maxLength={100} value={form.shelfLabel} onChange={set('shelfLabel')} /></label>
+          </div>
+          <div className="row">
+            <button className="btn">{t('save')}</button>
+            <button type="button" className="btn ghost" onClick={() => setEditing(null)}>{t('close')}</button>
+          </div>
+        </form>
+      )}
+      <div className="mold-grid mt">
+        {molds.map((md) => (
+          <div key={md.id} className="mold">
+            {md.photoUrl ? <img src={md.photoUrl} alt={md.name} /> : <div className="mold-ph">🍦</div>}
+            <strong>{md.name}</strong>
+            <span>{t('capacity')}: <b>{md.capacityMl != null ? `${md.capacityMl} ml` : '—'}</b></span>
+            <span>{t('quantity')}: {md.quantity ?? '—'}</span>
+            <span>🏷 {md.shelfLabel ?? '—'}</span>
+            <label className="btn secondary small">
+              📷 {t('uploadPhoto')}
+              <input type="file" accept="image/*" hidden onChange={(e) => uploadPhoto(md.id, e.target)} />
+            </label>
+            <div className="row" style={{ gap: 6 }}>
+              <button className="btn secondary small" onClick={() => start(md)}>{t('edit')}</button>
+              <button
+                className="btn ghost small"
+                style={{ color: 'var(--red)' }}
+                onClick={async () => {
+                  if (!confirm(t('confirmDelete'))) return;
+                  await api.del(`/molds/${md.id}`);
+                  onChange();
+                }}
+              >
+                🗑
+              </button>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
   );
 }

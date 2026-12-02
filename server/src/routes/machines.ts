@@ -81,7 +81,7 @@ export default async function machineRoutes(app: FastifyInstance) {
     if (!m) return reply.code(404).send({ error: 'MACHINE_NOT_FOUND' });
     const date = todayStr();
     const isAdmin = req.currentUser!.role === 'ADMIN';
-    const [tasks, incidents, maintenance, recent] = await Promise.all([
+    const [tasks, incidents, maintenance, recent, molds] = await Promise.all([
       machineTasks(id, date, req.currentUser!.language),
       prisma.incident.findMany({
         where: { machineId: id, resolved: false },
@@ -95,11 +95,13 @@ export default async function machineRoutes(app: FastifyInstance) {
         orderBy: { completedAt: 'desc' },
         take: 10,
       }),
+      prisma.moldType.findMany({ where: { machineId: id }, orderBy: [{ order: 'asc' }, { id: 'asc' }] }),
     ]);
     return {
       machine: { ...m, qrToken: isAdmin ? m.qrToken : undefined, qrUrl: isAdmin ? qrUrl(m.qrToken) : undefined },
       date,
       tasks,
+      molds,
       openIncidents: incidents,
       maintenance,
       recentRecords: recent.map((r) => ({
@@ -231,5 +233,46 @@ export default async function machineRoutes(app: FastifyInstance) {
     await prisma.cleaningPlan.delete({ where: { id } });
     await audit(req.currentUser!.id, 'PLAN_DELETE', { planId: id });
     return { ok: true };
+  });
+
+  // ---------- Formen (Typ, Fassungsvermögen, Anzahl, Regalplatz) ----------
+  const moldSchema = z.object({
+    name: z.string().trim().min(1).max(100),
+    capacityMl: z.coerce.number().int().min(1).max(100000).nullable().optional(),
+    quantity: z.coerce.number().int().min(0).max(100000).nullable().optional(),
+    shelfLabel: z.string().trim().max(100).nullable().optional(),
+    order: z.coerce.number().int().min(0).max(1000).optional(),
+  });
+
+  app.post('/machines/:id/molds', { preHandler: requireAdmin }, async (req) => {
+    const { id } = idParam.parse(req.params);
+    const data = moldSchema.parse(req.body);
+    const mold = await prisma.moldType.create({ data: { ...data, machineId: id } });
+    await audit(req.currentUser!.id, 'MOLD_CREATE', { machineId: id, mold });
+    return mold;
+  });
+
+  app.patch('/molds/:id', { preHandler: requireAdmin }, async (req) => {
+    const { id } = idParam.parse(req.params);
+    const data = moldSchema.partial().parse(req.body);
+    const before = await prisma.moldType.findUniqueOrThrow({ where: { id } });
+    const mold = await prisma.moldType.update({ where: { id }, data });
+    await audit(req.currentUser!.id, 'MOLD_UPDATE', { before, after: mold });
+    return mold;
+  });
+
+  app.delete('/molds/:id', { preHandler: requireAdmin }, async (req) => {
+    const { id } = idParam.parse(req.params);
+    const before = await prisma.moldType.findUniqueOrThrow({ where: { id } });
+    await prisma.moldType.delete({ where: { id } });
+    await audit(req.currentUser!.id, 'MOLD_DELETE', { before });
+    return { ok: true };
+  });
+
+  app.post('/molds/:id/photo', { preHandler: requireAdmin }, async (req, reply) => {
+    const { id } = idParam.parse(req.params);
+    const { url } = await saveUploadedImage(req, `mold-${id}`);
+    if (!url) return reply.code(400).send({ error: 'PHOTO_REQUIRED' });
+    return prisma.moldType.update({ where: { id }, data: { photoUrl: url } });
   });
 }

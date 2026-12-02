@@ -92,6 +92,17 @@ export interface Machine {
   openIncidents?: number;
 }
 
+export interface MoldType {
+  id: number;
+  machineId: number;
+  name: string;
+  capacityMl: number | null;
+  quantity: number | null;
+  shelfLabel: string | null;
+  photoUrl: string | null;
+  order: number;
+}
+
 export interface Incident {
   id: number;
   machineId: number;
