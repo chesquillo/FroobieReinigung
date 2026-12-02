@@ -24,6 +24,8 @@
 
 * { box-sizing: border-box; }
 html, body, #root { margin: 0; min-height: 100%; }
+/* Kein Zoom durch Doppeltippen (Zwei-Finger-Zoom bleibt für Sehschwache möglich) */
+html { touch-action: manipulation; }
 body {
   font-family: 'Nunito', system-ui, -apple-system, 'Segoe UI', sans-serif;
   background: var(--cream);
@@ -109,6 +111,7 @@ label.field > span { display: block; margin-bottom: 4px; }
 label.field small { font-weight: 400; color: var(--muted); }
 input, select, textarea {
   width: 100%; font: inherit; padding: 11px 12px; border-radius: 10px;
+  font-size: 16px; /* iPhone zoomt bei Feldern unter 16 px automatisch hinein */
   border: 1.5px solid var(--line); background: var(--white); color: var(--ink);
 }
 input:focus, select:focus, textarea:focus { outline: 3px solid var(--green-100); border-color: var(--green-600); }
