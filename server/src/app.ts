@@ -35,8 +35,11 @@ export async function buildApp(opts: { logger?: boolean } = {}) {
       return reply.code(400).send({ error: 'VALIDATION', issues: err.issues });
     }
     const status = (err as { statusCode?: number }).statusCode ?? 500;
+    const e = err as Error & { expose?: boolean; detail?: string };
     if (status >= 500) app.log.error(err);
-    return reply.code(status).send({ error: status >= 500 ? 'SERVER_ERROR' : (err as Error).message });
+    // Bekannte Fehler (expose) behalten ihren Code, auch bei 5xx – z. B. PHOTO_UPLOAD_FAILED
+    if (e.expose) return reply.code(status).send({ error: e.message, ...(e.detail ? { detail: e.detail } : {}) });
+    return reply.code(status).send({ error: status >= 500 ? 'SERVER_ERROR' : e.message });
   });
 
   // Health-Check (UptimeRobot, Render): prüft auch die Datenbank.

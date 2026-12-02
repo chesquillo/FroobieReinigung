@@ -31,7 +31,9 @@ export async function saveUploadedImage(req: FastifyRequest, prefix: string) {
         url = await saveFile(name, buf, part.mimetype);
       } catch (err) {
         req.log.error(err);
-        throw Object.assign(new Error('PHOTO_UPLOAD_FAILED'), { statusCode: 502 });
+        // detail: Antwort des Speichers (z. B. "Bucket not found"), ohne Schlüssel – hilft bei der Fehlersuche
+        const detail = String((err as Error).message ?? '').replace(/eyJ[\w.-]+|sb_secret_\w+/g, '***').slice(0, 300);
+        throw Object.assign(new Error('PHOTO_UPLOAD_FAILED'), { statusCode: 502, expose: true, detail });
       }
     } else {
       fields[part.fieldname] = String(part.value);
