@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { requireAdmin } from '../auth.js';
-import { addDays, dateInTz, LANGS, prisma, todayStr, timeInTz, type Lang } from '../lib.js';
+import { addDays, dateInTz, LANGS, localName, prisma, todayStr, timeInTz, type Lang } from '../lib.js';
 import { isStrictOn, machineTasks, planAppliesOn } from '../services.js';
 import {
   cleaningReportPdf,
@@ -19,7 +19,7 @@ const reportQuery = z.object({
   lang: z.enum(LANGS).optional(),
 });
 
-async function compliance(from: string, to: string, machineId?: number) {
+async function compliance(from: string, to: string, machineId?: number, lang = 'de') {
   const today = todayStr();
   const end = to > today ? today : to;
   const plans = await prisma.cleaningPlan.findMany({
@@ -44,7 +44,7 @@ async function compliance(from: string, to: string, machineId?: number) {
       const e = per.get(p.machineId) ?? { label, number: p.machine.number, scheduled: 0, done: 0 };
       e.scheduled++;
       if (isDone) e.done++;
-      else missed.push({ date: d, label, plan: p.name, strict: isStrictOn(p, d) });
+      else missed.push({ date: d, label, plan: localName(p.name, lang), strict: isStrictOn(p, d) });
       per.set(p.machineId, e);
     }
   }
@@ -73,7 +73,7 @@ export default async function reportRoutes(app: FastifyInstance) {
         tasks: await machineTasks(m.id, date, req.currentUser!.language),
       })),
     );
-    const week = await compliance(addDays(date, -6), date);
+    const week = await compliance(addDays(date, -6), date, undefined, req.currentUser!.language);
     const [openIncidents, workers, recent] = await Promise.all([
       prisma.incident.count({ where: { resolved: false } }),
       prisma.user.count({ where: { active: true, role: 'WORKER' } }),
@@ -146,7 +146,7 @@ export default async function reportRoutes(app: FastifyInstance) {
             r.machine.number,
             r.machine.name,
             r.user.fullName,
-            r.plan?.name ?? '',
+            r.plan ? localName(r.plan.name, lang) : '',
             r.wasStrict ? 'yes' : 'no',
             r.status,
             r.steps.filter((s) => s.checked).length,
@@ -169,7 +169,7 @@ export default async function reportRoutes(app: FastifyInstance) {
           completedAt: r.completedAt,
           machine: r.machine,
           user: r.user,
-          planName: r.plan?.name ?? '—',
+          planName: r.plan ? localName(r.plan.name, lang) : '—',
           wasStrict: r.wasStrict,
           status: r.status,
           comment: r.comment,
@@ -203,7 +203,7 @@ export default async function reportRoutes(app: FastifyInstance) {
       return sendPdf(reply, await maintenanceReportPdf(rows, meta), fileBase);
     }
 
-    const data = await compliance(from, to, q.machineId);
+    const data = await compliance(from, to, q.machineId, lang);
     return sendPdf(reply, await complianceReportPdf(data, meta), fileBase);
   });
 }

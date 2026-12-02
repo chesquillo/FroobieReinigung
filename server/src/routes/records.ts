@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { requireAdmin, requireAuth } from '../auth.js';
-import { prisma, stepText, todayStr } from '../lib.js';
+import { localName, prisma, stepText, todayStr } from '../lib.js';
 import { isStrictOn, planAppliesOn, stepsFor } from '../services.js';
 
 const createSchema = z.object({
@@ -134,6 +134,7 @@ export default async function recordRoutes(app: FastifyInstance) {
     return {
       ...r,
       machine: { ...r.machine, qrToken: undefined },
+      plan: r.plan ? { name: localName(r.plan.name, me.language) } : null,
       steps: r.steps.map((s) => ({ id: s.id, checked: s.checked, text: s.step ? stepText(s.step, me.language) : s.text })),
     };
   });

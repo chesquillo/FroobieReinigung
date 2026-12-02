@@ -1,3 +1,5 @@
+import i18n from './i18n';
+
 export class ApiError extends Error {
   constructor(public code: string, public status: number) {
     super(code);
@@ -9,7 +11,8 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
   const res = await fetch('/api' + url, {
     method,
     credentials: 'include',
-    headers: body && !isForm ? { 'Content-Type': 'application/json' } : undefined,
+    // X-Lang: der Server antwortet sofort in der gerade gewählten Sprache
+    headers: { 'X-Lang': i18n.language, ...(body && !isForm ? { 'Content-Type': 'application/json' } : {}) },
     body: body === undefined ? undefined : isForm ? body : JSON.stringify(body),
   });
   if (!res.ok) {

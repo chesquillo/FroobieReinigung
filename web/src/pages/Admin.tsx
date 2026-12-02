@@ -201,10 +201,10 @@ function MachineFormFields({ value, onChange }: { value: MachineForm; onChange: 
 }
 
 export function MachinesAdminPage() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const errText = useErrorText();
-  const { data } = useLoad<{ machines: Machine[] }>('/machines');
+  const { data } = useLoad<{ machines: Machine[] }>('/machines', [i18n.language]);
   const [creating, setCreating] = useState<MachineForm | null>(null);
   const [error, setError] = useState('');
 
@@ -267,11 +267,11 @@ export function MachinesAdminPage() {
 
 export function MachineAdminPage() {
   const { id } = useParams();
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const toast = useToast();
   const errText = useErrorText();
-  const { data, reload } = useLoad<{ machine: Machine; molds: MoldType[] }>(`/machines/${id}`);
+  const { data, reload } = useLoad<{ machine: Machine; molds: MoldType[] }>(`/machines/${id}`, [i18n.language]);
   const plans = useLoad<Plan[]>(`/machines/${id}/plans`);
   const [form, setForm] = useState<MachineForm | null>(null);
   const [editingPlan, setEditingPlan] = useState<Plan | null>(null);

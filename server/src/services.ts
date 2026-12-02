@@ -1,7 +1,7 @@
 import type { FastifyRequest } from 'fastify';
 import crypto from 'node:crypto';
 import type { CleaningPlan, PlanStep } from '@prisma/client';
-import { isoWeekday, parseDays, prisma, stepText, timeInTz } from './lib.js';
+import { isoWeekday, localName, parseDays, prisma, stepText, timeInTz } from './lib.js';
 import { saveFile } from './storage.js';
 
 export function newQrToken() {
@@ -75,7 +75,7 @@ export async function machineTasks(machineId: number, date: string, lang: string
       const done = records.find((r) => r.planId === p.id);
       return {
         planId: p.id,
-        planName: p.name,
+        planName: localName(p.name, lang),
         strict: isStrictOn(p, date),
         steps: stepsFor(p, date).map((s) => ({
           id: s.id,

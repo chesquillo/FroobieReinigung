@@ -52,6 +52,13 @@ export const config = {
 export const LANGS = ['de', 'en', 'es'] as const;
 export type Lang = (typeof LANGS)[number];
 
+/** Namen im Format "Deutsch / English / Español" → nur der Teil der gewählten Sprache. */
+export function localName(name: string, lang: string) {
+  const parts = name.split(' / ').map((x) => x.trim());
+  if (parts.length !== 3) return name;
+  return parts[lang === 'en' ? 1 : lang === 'es' ? 2 : 0] || name;
+}
+
 /** Fecha de trabajo (YYYY-MM-DD) en la zona horaria de la fábrica. */
 export function todayStr(): string {
   if (config.fakeToday) return config.fakeToday;

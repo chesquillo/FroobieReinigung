@@ -307,3 +307,14 @@ describe('Formen (Fassungsvermögen, Regalplatz)', () => {
     expect(logs.length).toBe(2);
   });
 });
+
+describe('Sprache', () => {
+  it('X-Lang header wins and plan names are localized', async () => {
+    const list = await app.inject({ method: 'GET', url: '/api/machines', headers: { cookie: adminCookie } });
+    const m = list.json().machines.find((x: { tasks: unknown[] }) => x.tasks.length);
+    const de = await app.inject({ method: 'GET', url: `/api/machines/${m.id}`, headers: { cookie: adminCookie, 'x-lang': 'de' } });
+    const es = await app.inject({ method: 'GET', url: `/api/machines/${m.id}`, headers: { cookie: adminCookie, 'x-lang': 'es' } });
+    expect(de.json().tasks[0].steps[0].text).not.toBe(es.json().tasks[0].steps[0].text);
+    expect(es.json().tasks[0].planName).not.toContain(' / ');
+  });
+});

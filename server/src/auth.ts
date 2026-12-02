@@ -1,6 +1,6 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { User } from '@prisma/client';
-import { prisma } from './lib.js';
+import { LANGS, prisma, type Lang } from './lib.js';
 
 declare module '@fastify/jwt' {
   interface FastifyJWT {
@@ -28,7 +28,10 @@ export async function requireAuth(req: FastifyRequest, reply: FastifyReply) {
     reply.clearCookie(COOKIE_NAME, { path: '/' });
     return reply.code(401).send({ error: 'UNAUTHORIZED' });
   }
-  req.currentUser = user;
+  // Sprache der aktuellen Anzeige (Header X-Lang) hat Vorrang – sonst kommt nach dem
+  // Umschalten noch kurz die alte Sprache vom Server (Wettlauf mit dem Speichern im Profil)
+  const h = String(req.headers['x-lang'] ?? '');
+  req.currentUser = (LANGS as readonly string[]).includes(h) ? { ...user, language: h as Lang } : user;
 }
 
 export async function requireAdmin(req: FastifyRequest, reply: FastifyReply) {
