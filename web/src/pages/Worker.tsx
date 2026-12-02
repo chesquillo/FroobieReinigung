@@ -454,7 +454,28 @@ export function RecordPage() {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const { data } = useLoad<RecordDetail>(`/records/${id}`, [i18n.language]);
+  const { user } = useAuth();
+  const toast = useToast();
+  const errText = useErrorText();
+  const [reason, setReason] = useState('');
+  const [delError, setDelError] = useState('');
+  const [deleting, setDeleting] = useState(false);
   if (!data) return <Loading />;
+
+  const deleteRecord = async () => {
+    setDelError('');
+    if (reason.trim().length < 5) return setDelError(t('errors.REASON_REQUIRED'));
+    if (!confirm(t('confirmDeleteRecord'))) return;
+    setDeleting(true);
+    try {
+      await api.del(`/records/${data.id}`, { reason: reason.trim() });
+      toast(t('recordDeleted'));
+      navigate(-1);
+    } catch (err) {
+      setDelError(errText(err));
+      setDeleting(false);
+    }
+  };
   return (
     <>
       <button className="btn ghost small" onClick={() => navigate(-1)}>
@@ -505,6 +526,20 @@ export function RecordPage() {
         <strong>{t('signature')}</strong>
         <img src={data.signature} alt={t('signature')} style={{ display: 'block', maxWidth: 300, marginTop: 6 }} />
       </div>
+      {user?.role === 'ADMIN' && (
+        <div className="card danger">
+          <strong>{t('deleteRecord')}</strong>
+          <p className="small">{t('deleteRecordHint')}</p>
+          <label>
+            {t('deleteReason')}
+            <textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={2} maxLength={500} />
+          </label>
+          {delError && <div className="alert error">{delError}</div>}
+          <button className="btn danger mt" disabled={deleting} onClick={deleteRecord}>
+            🗑 {t('deleteRecord')}
+          </button>
+        </div>
+      )}
     </>
   );
 }

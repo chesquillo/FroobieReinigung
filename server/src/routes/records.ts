@@ -137,4 +137,36 @@ export default async function recordRoutes(app: FastifyInstance) {
       steps: r.steps.map((s) => ({ id: s.id, checked: s.checked, text: s.step ? stepText(s.step, me.language) : s.text })),
     };
   });
+
+  // Löschen nur durch Administratoren, mit Pflicht-Grund.
+  // Eine vollständige Kopie (ohne Unterschriftsbild) bleibt im AuditLog: wer, wann, was, warum.
+  app.delete('/records/:id', { preHandler: requireAdmin }, async (req, reply) => {
+    const { id } = z.object({ id: z.coerce.number().int() }).parse(req.params);
+    const { reason } = z
+      .object({ reason: z.string().trim().min(5, 'REASON_REQUIRED').max(500) })
+      .parse(req.body ?? {});
+    const r = await prisma.cleaningRecord.findUnique({
+      where: { id },
+      include: {
+        machine: { select: { id: true, number: true, name: true } },
+        user: { select: { id: true, fullName: true, username: true } },
+        plan: { select: { id: true, name: true } },
+        steps: { select: { text: true, checked: true } },
+        incidents: { select: { id: true } },
+      },
+    });
+    if (!r) return reply.code(404).send({ error: 'NOT_FOUND' });
+    const { signature: _sig, ...snapshot } = r;
+    await prisma.$transaction(async (tx) => {
+      await tx.auditLog.create({
+        data: {
+          userId: req.currentUser!.id,
+          action: 'RECORD_DELETED',
+          details: JSON.stringify({ reason, record: snapshot }),
+        },
+      });
+      await tx.cleaningRecord.delete({ where: { id } });
+    });
+    return { ok: true };
+  });
 }

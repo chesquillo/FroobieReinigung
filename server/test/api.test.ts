@@ -238,3 +238,44 @@ describe('photos & compliance', () => {
     for (const m of res.json().week.missed) expect(m.date >= created).toBe(true);
   });
 });
+
+describe('Reinigung löschen (nur Admin, mit Grund, Audit-Trail)', () => {
+  let recordId = 0;
+
+  it('finds an existing record', async () => {
+    const res = await app.inject({ method: 'GET', url: '/api/records', headers: { cookie: adminCookie } });
+    recordId = res.json()[0].id;
+    expect(recordId).toBeGreaterThan(0);
+  });
+
+  it('worker cannot delete', async () => {
+    const res = await app.inject({ method: 'DELETE', url: `/api/records/${recordId}`, headers: { cookie: workerCookie }, payload: { reason: 'Testeintrag' } });
+    expect(res.statusCode).toBe(403);
+  });
+
+  it('admin needs a reason', async () => {
+    const res = await app.inject({ method: 'DELETE', url: `/api/records/${recordId}`, headers: { cookie: adminCookie }, payload: { reason: '' } });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().issues[0].message).toBe('REASON_REQUIRED');
+  });
+
+  it('admin deletes with reason and a full copy stays in the audit log', async () => {
+    const res = await app.inject({ method: 'DELETE', url: `/api/records/${recordId}`, headers: { cookie: adminCookie }, payload: { reason: 'Testeintrag aus der Probephase' } });
+    expect(res.statusCode).toBe(200);
+    const gone = await app.inject({ method: 'GET', url: `/api/records/${recordId}`, headers: { cookie: adminCookie } });
+    expect(gone.statusCode).toBe(404);
+    const log = await prisma.auditLog.findFirst({ where: { action: 'RECORD_DELETED' }, orderBy: { id: 'desc' } });
+    expect(log?.userId).toBeTruthy();
+    const details = JSON.parse(log!.details!);
+    expect(details.reason).toBe('Testeintrag aus der Probephase');
+    expect(details.record.id).toBe(recordId);
+    expect(details.record.user.fullName).toBe('Hans Müller');
+    expect(details.record.steps.length).toBeGreaterThan(0);
+    expect(details.record.signature).toBeUndefined();
+  });
+
+  it('linked incidents are kept', async () => {
+    const res = await app.inject({ method: 'GET', url: '/api/incidents', headers: { cookie: adminCookie } });
+    expect(res.json().length).toBeGreaterThan(0);
+  });
+});
