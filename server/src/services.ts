@@ -27,7 +27,12 @@ export async function saveUploadedImage(req: FastifyRequest, prefix: string) {
       }
       const buf = await part.toBuffer();
       const name = `${prefix}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}.${ext}`;
-      url = await saveFile(name, buf, part.mimetype);
+      try {
+        url = await saveFile(name, buf, part.mimetype);
+      } catch (err) {
+        req.log.error(err);
+        throw Object.assign(new Error('PHOTO_UPLOAD_FAILED'), { statusCode: 502 });
+      }
     } else {
       fields[part.fieldname] = String(part.value);
     }

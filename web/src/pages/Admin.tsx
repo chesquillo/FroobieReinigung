@@ -277,6 +277,7 @@ export function MachineAdminPage() {
   const [editingPlan, setEditingPlan] = useState<Plan | null>(null);
   const [error, setError] = useState('');
   const [qrVersion, setQrVersion] = useState(0);
+  const [uploading, setUploading] = useState(false);
 
   useEffect(() => {
     if (data) setForm(data.machine);
@@ -298,12 +299,23 @@ export function MachineAdminPage() {
     }
   };
 
-  const uploadPhoto = async (f?: File) => {
+  const uploadPhoto = async (input: HTMLInputElement) => {
+    const f = input.files?.[0];
+    input.value = ''; // dieselbe Datei kann erneut gewählt werden
     if (!f) return;
-    const fd = new FormData();
-    fd.append('photo', await compressImage(f), 'machine.jpg');
-    await api.post(`/machines/${m.id}/photo`, fd);
-    reload();
+    setError('');
+    setUploading(true);
+    try {
+      const fd = new FormData();
+      fd.append('photo', await compressImage(f), 'machine.jpg');
+      await api.post(`/machines/${m.id}/photo`, fd);
+      toast(t('saved'));
+      reload();
+    } catch (err) {
+      setError(errText(err));
+    } finally {
+      setUploading(false);
+    }
   };
 
   return (
@@ -316,8 +328,8 @@ export function MachineAdminPage() {
           <h2>{t('editMachine')}</h2>
           {m.photoUrl && <img src={m.photoUrl} alt="" className="machine-hero" />}
           <label className="btn secondary small mt" style={{ marginBottom: 12 }}>
-            📷 {t('uploadPhoto')}
-            <input type="file" accept="image/*" hidden onChange={(e) => uploadPhoto(e.target.files?.[0])} />
+            {uploading ? '⏳' : '📷'} {t('uploadPhoto')}
+            <input type="file" accept="image/*" hidden disabled={uploading} onChange={(e) => uploadPhoto(e.target)} />
           </label>
           {error && <div className="alert error">{error}</div>}
           <MachineFormFields value={form} onChange={setForm} />
