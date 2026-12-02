@@ -43,6 +43,14 @@ afterAll(async () => {
   await prisma.$disconnect();
 });
 
+describe('health', () => {
+  it('prüft die Datenbank', async () => {
+    const res = await app.inject({ method: 'GET', url: '/api/health' });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ ok: true, db: true });
+  });
+});
+
 describe('auth', () => {
   it('admin login', async () => {
     const res = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { username: 'froobieadmin', password: 'test-admin-pass' } });

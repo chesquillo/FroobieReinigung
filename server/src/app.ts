@@ -9,7 +9,7 @@ import { requireAuth } from './auth.js';
 import { contentTypeOf, initStorage, readFile, safeName } from './storage.js';
 import { ZodError } from 'zod';
 import { COOKIE_NAME } from './auth.js';
-import { config, WEB_DIST } from './lib.js';
+import { config, prisma, WEB_DIST } from './lib.js';
 import authRoutes from './routes/auth.js';
 import machineRoutes from './routes/machines.js';
 import recordRoutes from './routes/records.js';
@@ -39,7 +39,17 @@ export async function buildApp(opts: { logger?: boolean } = {}) {
     return reply.code(status).send({ error: status >= 500 ? 'SERVER_ERROR' : (err as Error).message });
   });
 
-  app.get('/api/health', async () => ({ ok: true }));
+  // Health-Check (UptimeRobot, Render): prüft auch die Datenbank.
+  // Die Mini-Abfrage hält das Supabase-Projekt aktiv (Free-Plan pausiert nach 7 Tagen ohne Aktivität).
+  app.get('/api/health', async (_req, reply) => {
+    try {
+      await prisma.$queryRaw`SELECT 1`;
+      return { ok: true, db: true };
+    } catch (err) {
+      app.log.error(err);
+      return reply.code(503).send({ ok: false, db: false });
+    }
+  });
 
   // Fotos (máquinas e incidencias): solo para usuarios con sesión
   await initStorage();
