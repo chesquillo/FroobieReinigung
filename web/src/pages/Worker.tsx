@@ -115,20 +115,22 @@ export function MachinePage() {
   const { t, i18n } = useTranslation();
   const { user } = useAuth();
   const { data, error, reload } = useLoad<MachineDetail>(`/machines/${id}`, [i18n.language]);
-  const [active, setActive] = useState<Task | null>(null);
+  // Nur die Plan-ID merken: so kommen die Schritte nach einem Sprachwechsel neu vom Server
+  const [activePlanId, setActivePlanId] = useState<number | null>(null);
 
   if (error) return <div className="alert error">{t('machineNotFound')}</div>;
   if (!data) return <Loading />;
   const m = data.machine;
 
+  const active = activePlanId != null ? data.tasks.find((tk) => tk.planId === activePlanId) ?? null : null;
   if (active) {
     return (
       <CleaningFlow
         machine={m}
         task={active}
-        onCancel={() => setActive(null)}
+        onCancel={() => setActivePlanId(null)}
         onDone={() => {
-          setActive(null);
+          setActivePlanId(null);
           reload();
         }}
       />
@@ -201,7 +203,7 @@ export function MachinePage() {
               </Link>
             </div>
           ) : (
-            <button className="btn block big" onClick={() => setActive(tk)}>
+            <button className="btn block big" onClick={() => setActivePlanId(tk.planId)}>
               🧽 {t('startCleaning')}
             </button>
           )}
