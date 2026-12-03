@@ -23,6 +23,9 @@ function AuthShell({ children }: { children: React.ReactNode }) {
           {t('appTagline')}
         </p>
         <div className="card accent">{children}</div>
+        <p className="center small muted mt">
+          <a href="/datenschutz.html" target="_blank" rel="noreferrer">{t('privacy')}</a>
+        </p>
       </div>
     </div>
   );
