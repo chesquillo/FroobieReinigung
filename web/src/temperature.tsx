@@ -75,7 +75,7 @@ function TempChart({ data, from, to }: { data: TempData; from: string; to: strin
   } else {
     for (let i = 0; i <= days; i++) {
       const dd = addDays(from, i);
-      xTicks.push({ ms: new Date(dd + 'T00:00:00').getTime(), label: i < days && (days <= 7 || i % 5 === 0) ? fmtDate(dd).slice(0, 5) : '' });
+      xTicks.push({ ms: new Date(dd + 'T00:00:00').getTime(), label: i < days - (days > 7 ? 2 : 0) && (days <= 7 || i % 5 === 0) ? fmtDate(dd).slice(0, 5) : '' });
     }
   }
 
@@ -133,12 +133,26 @@ function TempChart({ data, from, to }: { data: TempData; from: string; to: strin
 
 /** Temperaturüberwachung einer Anlage (z. B. Tiefkühlzelle): Diagramm, Tageswerte, Import (Admin). */
 export function TemperaturePanel({ machineId, admin = false }: { machineId: number; admin?: boolean }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const toast = useToast();
   const errText = useErrorText();
-  const [to, setTo] = useState(today());
-  const [range, setRange] = useState<1 | 7 | 30>(1);
-  const from = addDays(to, -(range - 1));
+  // Auswahl nur nach Monat (Januar, Februar, …) und Jahr
+  const [month, setMonth] = useState(today().slice(0, 7));
+  const [year, mon] = month.split('-').map(Number);
+  const from = `${month}-01`;
+  const lastDay = addDays(`${mon === 12 ? year + 1 : year}-${String(mon === 12 ? 1 : mon + 1).padStart(2, '0')}-01`, -1);
+  const to = lastDay < today() ? lastDay : today();
+  const setYM = (y: number, m: number) => setMonth(`${y}-${String(m).padStart(2, '0')}`);
+  const shift = (n: number) => {
+    const idx = year * 12 + (mon - 1) + n;
+    setYM(Math.floor(idx / 12), (idx % 12) + 1);
+  };
+  const thisMonth = today().slice(0, 7);
+  const thisYear = Number(thisMonth.slice(0, 4));
+  const monthNames = Array.from({ length: 12 }, (_, i) =>
+    new Intl.DateTimeFormat(i18n.language, { month: 'long' }).format(new Date(Date.UTC(2026, i, 15))),
+  );
+  const years = Array.from({ length: thisYear - 2024 }, (_, i) => 2025 + i);
   const { data, reload } = useLoad<TempData>(`/machines/${machineId}/temperatures?from=${from}&to=${to}`);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
@@ -150,6 +164,11 @@ export function TemperaturePanel({ machineId, admin = false }: { machineId: numb
 
   const stale = data.lastReading && Date.now() - new Date(data.lastReading.measuredAt).getTime() > 24 * 3600000;
   const outTotal = data.summary.reduce((s, d) => s + d.outOfLimit, 0);
+  const vals = data.readings.map((r) => r.v);
+  const mMin = vals.length ? Math.min(...vals) : null;
+  const mMax = vals.length ? Math.max(...vals) : null;
+  const mAvg = vals.length ? Math.round((vals.reduce((a, b) => a + b, 0) / vals.length) * 10) / 10 : null;
+  const daysNoData = data.summary.filter((d) => d.count === 0).length;
   const lim = limits ?? {
     tempMin: data.tempMin?.toString() ?? '',
     tempMax: data.tempMax?.toString() ?? '',
@@ -222,47 +241,50 @@ export function TemperaturePanel({ machineId, admin = false }: { machineId: numb
         <p className="small muted">{t('noTemperatures')}</p>
       )}
 
-      <div className="row wrap" style={{ gap: 6, margin: '8px 0' }}>
-        <button className="btn ghost small" onClick={() => setTo(addDays(to, -range))}>‹</button>
-        <strong style={{ minWidth: 150, textAlign: 'center' }}>
-          {range === 1 ? fmtDate(to) : `${fmtDate(from)} – ${fmtDate(to)}`}
-        </strong>
-        <button className="btn ghost small" onClick={() => setTo(addDays(to, range))} disabled={to >= today()}>›</button>
-        {([1, 7, 30] as const).map((r) => (
-          <button key={r} className={`btn small ${range === r ? '' : 'ghost'}`} onClick={() => setRange(r)}>
-            {t(r === 1 ? 'day' : r === 7 ? 'week' : 'month')}
-          </button>
-        ))}
+      <div className="row" style={{ gap: 6, margin: '8px 0' }}>
+        <button className="btn ghost small" onClick={() => shift(-1)} aria-label="‹">‹</button>
+        <select value={mon} onChange={(e) => setYM(year, Number(e.target.value))} style={{ width: 'auto' }}>
+          {monthNames.map((n, i) => (
+            <option key={i} value={i + 1} disabled={`${year}-${String(i + 1).padStart(2, '0')}` > thisMonth}>
+              {n}
+            </option>
+          ))}
+        </select>
+        <select value={year} onChange={(e) => setYM(Number(e.target.value), Number(e.target.value) === thisYear ? Math.min(mon, Number(thisMonth.slice(5))) : mon)} style={{ width: 'auto' }}>
+          {years.map((y) => (
+            <option key={y} value={y}>{y}</option>
+          ))}
+        </select>
+        <button className="btn ghost small" onClick={() => shift(1)} disabled={month >= thisMonth} aria-label="›">›</button>
       </div>
 
-      <TempChart data={data} from={from} to={to} />
+      <TempChart data={data} from={from} to={lastDay} />
 
-      {range === 1 ? (
-        <div className="temp-stats">
-          <span>{t('min')}: <b>{fmtT(data.summary[0]?.min ?? null)}</b></span>
-          <span>{t('max')}: <b>{fmtT(data.summary[0]?.max ?? null)}</b></span>
-          <span>Ø <b>{fmtT(data.summary[0]?.avg ?? null)}</b></span>
-          <span>{t('readings')}: <b>{data.readings.length}</b></span>
-          <span className={outTotal ? 'badge red' : 'badge'}>{t('outOfLimit')}: {outTotal}</span>
-        </div>
-      ) : (
-        <div className="table-wrap">
-          <table className="table small">
-            <thead>
-              <tr>
-                <th>{t('date')}</th><th>{t('min')}</th><th>{t('max')}</th><th>Ø</th><th>{t('readings')}</th><th>{t('outOfLimit')}</th>
+      <div className="temp-stats">
+        <span>{t('min')}: <b>{fmtT(mMin)}</b></span>
+        <span>{t('max')}: <b>{fmtT(mMax)}</b></span>
+        <span>Ø <b>{fmtT(mAvg)}</b></span>
+        <span>{t('readings')}: <b>{vals.length}</b></span>
+        <span className={outTotal ? 'badge red' : 'badge'}>{t('outOfLimit')}: {outTotal}</span>
+        {daysNoData > 0 && <span className="badge red">{t('daysWithoutData')}: {daysNoData}</span>}
+      </div>
+
+      <div className="table-wrap">
+        <table className="table small">
+          <thead>
+            <tr>
+              <th>{t('date')}</th><th>{t('min')}</th><th>{t('max')}</th><th>Ø</th><th>{t('readings')}</th><th>{t('outOfLimit')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {data.summary.map((s) => (
+              <tr key={s.date} className={s.outOfLimit || s.count === 0 ? 'bad' : ''}>
+                <td>{fmtDate(s.date)}</td><td>{fmtT(s.min)}</td><td>{fmtT(s.max)}</td><td>{fmtT(s.avg)}</td><td>{s.count}</td><td>{s.outOfLimit}</td>
               </tr>
-            </thead>
-            <tbody>
-              {data.summary.map((s) => (
-                <tr key={s.date} className={s.outOfLimit ? 'bad' : s.count === 0 ? 'muted' : ''}>
-                  <td>{fmtDate(s.date)}</td><td>{fmtT(s.min)}</td><td>{fmtT(s.max)}</td><td>{fmtT(s.avg)}</td><td>{s.count}</td><td>{s.outOfLimit}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+            ))}
+          </tbody>
+        </table>
+      </div>
 
       {data.gaps.length > 0 && (
         <p className="small" style={{ color: 'var(--red)' }}>
