@@ -21,20 +21,40 @@ const DATE_ISO = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?(
 const TIME = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/;
 const NUM = /^[+-]?\d+(?:[.,]\d+)?$/;
 
-/** Offset (ms) der Zeitzone zu UTC für einen Zeitpunkt */
+const fmtCache = new Map<string, Intl.DateTimeFormat>();
+const offsetCache = new Map<string, number>();
+
+/** Offset (ms) der Zeitzone zu UTC für einen Zeitpunkt (pro Stunde gecacht – Exporte haben oft 40.000+ Zeilen) */
 function tzOffset(utcMs: number, timeZone: string): number {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone,
-    hourCycle: 'h23',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  }).formatToParts(new Date(utcMs));
+  const hourKey = `${timeZone}|${Math.floor(utcMs / 3600000)}`;
+  const cached = offsetCache.get(hourKey);
+  if (cached !== undefined) return cached;
+  let fmt = fmtCache.get(timeZone);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      hourCycle: 'h23',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+    fmtCache.set(timeZone, fmt);
+  }
+  const parts = fmt.formatToParts(new Date(utcMs));
   const g = (t: string) => Number(parts.find((p) => p.type === t)!.value);
-  return Date.UTC(g('year'), g('month') - 1, g('day'), g('hour'), g('minute'), g('second')) - utcMs;
+  const off = Date.UTC(g('year'), g('month') - 1, g('day'), g('hour'), g('minute'), g('second')) - (utcMs - (utcMs % 1000));
+  if (offsetCache.size > 200000) offsetCache.clear();
+  offsetCache.set(hourKey, off);
+  return off;
+}
+
+/** Ortsdatum (YYYY-MM-DD) in der Fabrik-Zeitzone – schnell, für viele Messwerte */
+export function localDate(d: Date, timeZone = config.timezone): string {
+  const ms = d.getTime();
+  return new Date(ms + tzOffset(ms, timeZone)).toISOString().slice(0, 10);
 }
 
 /** Ortszeit (Wanduhr) in der Fabrik-Zeitzone → UTC-Date */

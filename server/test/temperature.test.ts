@@ -127,4 +127,28 @@ describe('Temperatur-API', () => {
     const log = await prisma.auditLog.findFirst({ where: { action: 'TEMP_IMPORT_DELETED' } });
     expect(log?.details).toContain('Falsche Datei');
   });
+
+  it('importiert große Monatsexporte (1 Wert/Minute, testo-Format) und verdichtet das Diagramm', async () => {
+    const rows = ['\uFEFF"Europe/Berlin CET (UTC +01:00)";"Temperatur Einbaufühler TK-Zelle froobie: Temperatura (°C)"'];
+    for (let i = 0; i < 30 * 1440; i++) {
+      const d = new Date(Date.UTC(2026, 8, 1) + i * 60000);
+      const ts = d.toISOString().slice(0, 19).replace('T', ' ');
+      rows.push(`"${ts}";${i === 5000 ? '-1,5' : '-20,4'}`);
+    }
+    const res = await app.inject({
+      method: 'POST',
+      url: `/api/machines/${machineId}/temperatures/import`,
+      headers: { cookie: admin },
+      payload: { fileName: 'Mediciones.csv', content: rows.join('\n') },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().added).toBe(43200);
+    const g = await app.inject({ method: 'GET', url: `/api/machines/${machineId}/temperatures?from=2026-09-01&to=2026-09-30`, headers: { cookie: admin } });
+    const d = g.json();
+    expect(d.stats.count).toBe(43200);
+    expect(d.stats.max).toBe(-1.5);
+    expect(d.readings.length).toBeLessThanOrEqual(3100);
+    expect(d.readings.some((r: { v: number }) => r.v === -1.5)).toBe(true);
+    expect(d.intervalMinutes).toBe(1);
+  }, 60000);
 });

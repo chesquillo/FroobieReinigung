@@ -10,6 +10,7 @@ interface TempData {
   tempMax: number | null;
   sensorName: string | null;
   intervalMinutes: number | null;
+  stats: { count: number; min: number | null; max: number | null; avg: number | null; outOfLimit: number };
   readings: { t: string; v: number }[];
   summary: { date: string; count: number; min: number | null; max: number | null; avg: number | null; outOfLimit: number }[];
   gaps: { from: string; to: string }[];
@@ -164,10 +165,7 @@ export function TemperaturePanel({ machineId, admin = false }: { machineId: numb
 
   const stale = data.lastReading && Date.now() - new Date(data.lastReading.measuredAt).getTime() > 24 * 3600000;
   const outTotal = data.summary.reduce((s, d) => s + d.outOfLimit, 0);
-  const vals = data.readings.map((r) => r.v);
-  const mMin = vals.length ? Math.min(...vals) : null;
-  const mMax = vals.length ? Math.max(...vals) : null;
-  const mAvg = vals.length ? Math.round((vals.reduce((a, b) => a + b, 0) / vals.length) * 10) / 10 : null;
+  const { min: mMin, max: mMax, avg: mAvg, count: mCount } = data.stats;
   const daysNoData = data.summary.filter((d) => d.count === 0).length;
   const lim = limits ?? {
     tempMin: data.tempMin?.toString() ?? '',
@@ -258,13 +256,13 @@ export function TemperaturePanel({ machineId, admin = false }: { machineId: numb
         <button className="btn ghost small" onClick={() => shift(1)} disabled={month >= thisMonth} aria-label="›">›</button>
       </div>
 
-      <TempChart data={data} from={from} to={lastDay} />
+      {data.from !== from ? <p className="muted center">{t('loading')}</p> : <TempChart data={data} from={from} to={lastDay} />}
 
       <div className="temp-stats">
         <span>{t('min')}: <b>{fmtT(mMin)}</b></span>
         <span>{t('max')}: <b>{fmtT(mMax)}</b></span>
         <span>Ø <b>{fmtT(mAvg)}</b></span>
-        <span>{t('readings')}: <b>{vals.length}</b></span>
+        <span>{t('readings')}: <b>{mCount}</b></span>
         <span className={outTotal ? 'badge red' : 'badge'}>{t('outOfLimit')}: {outTotal}</span>
         {daysNoData > 0 && <span className="badge red">{t('daysWithoutData')}: {daysNoData}</span>}
       </div>

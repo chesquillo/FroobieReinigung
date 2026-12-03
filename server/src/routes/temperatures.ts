@@ -1,8 +1,8 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { requireAdmin, requireAuth } from '../auth.js';
-import { audit, dateInTz, prisma, todayStr } from '../lib.js';
-import { localToUtc, parseTemperatureCsv } from '../temperature.js';
+import { audit, prisma, todayStr } from '../lib.js';
+import { localDate, localToUtc, parseTemperatureCsv } from '../temperature.js';
 
 const idParam = z.object({ id: z.coerce.number().int() });
 const dateStr = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -60,25 +60,30 @@ export default async function temperatureRoutes(app: FastifyInstance) {
       });
       const have = new Set(existing.map((e) => e.measuredAt.getTime()));
       const fresh = parsed.readings.filter((r) => !have.has(r.measuredAt.getTime()));
-      const imp = await prisma.$transaction(async (tx) => {
-        const imp = await tx.temperatureImport.create({
-          data: {
-            machineId: id,
-            userId: req.currentUser!.id,
-            fileName: fileName ?? null,
-            fromAt,
-            toAt,
-            added: fresh.length,
-            skipped: parsed.readings.length - fresh.length,
-          },
-        });
-        for (let i = 0; i < fresh.length; i += 500) {
-          await tx.temperatureReading.createMany({
-            data: fresh.slice(i, i + 500).map((r) => ({ machineId: id, measuredAt: r.measuredAt, value: r.value, importId: imp.id })),
+      // Kein langes interaktives Transaktions-Timeout (große Exporte: 40.000+ Zeilen pro Monat):
+      // Importkopf anlegen, Werte in Blöcken schreiben, bei Fehler alles wieder entfernen.
+      const imp = await prisma.temperatureImport.create({
+        data: {
+          machineId: id,
+          userId: req.currentUser!.id,
+          fileName: fileName ?? null,
+          fromAt,
+          toAt,
+          added: fresh.length,
+          skipped: parsed.readings.length - fresh.length,
+        },
+      });
+      try {
+        for (let i = 0; i < fresh.length; i += 2000) {
+          await prisma.temperatureReading.createMany({
+            data: fresh.slice(i, i + 2000).map((r) => ({ machineId: id, measuredAt: r.measuredAt, value: r.value, importId: imp.id })),
           });
         }
-        return imp;
-      });
+      } catch (err) {
+        await prisma.temperatureReading.deleteMany({ where: { importId: imp.id } });
+        await prisma.temperatureImport.delete({ where: { id: imp.id } });
+        throw err;
+      }
       await audit(req.currentUser!.id, 'TEMP_IMPORT', {
         machineId: id,
         importId: imp.id,
@@ -128,7 +133,7 @@ export default async function temperatureRoutes(app: FastifyInstance) {
 
     const days: Record<string, { date: string; count: number; min: number; max: number; avg: number; outOfLimit: number }> = {};
     for (const r of readings) {
-      const d = dateInTz(r.measuredAt);
+      const d = localDate(r.measuredAt);
       const s = (days[d] ??= { date: d, count: 0, min: Infinity, max: -Infinity, avg: 0, outOfLimit: 0 });
       s.count++;
       s.min = Math.min(s.min, r.value);
@@ -162,12 +167,41 @@ export default async function temperatureRoutes(app: FastifyInstance) {
       req.currentUser!.role === 'ADMIN'
         ? await prisma.temperatureImport.findMany({ where: { machineId: id }, orderBy: { createdAt: 'desc' }, take: 10 })
         : [];
+    // Für das Diagramm verdichten (min. und max. je Zeitfenster bleiben erhalten → Spitzen sichtbar)
+    const MAX_POINTS = 1500;
+    let chart = readings;
+    if (readings.length > MAX_POINTS * 2) {
+      const per = Math.ceil(readings.length / MAX_POINTS);
+      chart = [];
+      for (let i = 0; i < readings.length; i += per) {
+        const b = readings.slice(i, i + per);
+        let lo = b[0];
+        let hi = b[0];
+        for (const r of b) {
+          if (r.value < lo.value) lo = r;
+          if (r.value > hi.value) hi = r;
+        }
+        if (lo === hi) chart.push(lo);
+        else chart.push(...(lo.measuredAt < hi.measuredAt ? [lo, hi] : [hi, lo]));
+      }
+    }
+    const vals = readings.map((r) => r.value);
+    const stats = vals.length
+      ? {
+          count: vals.length,
+          min: vals.reduce((a, b) => Math.min(a, b)),
+          max: vals.reduce((a, b) => Math.max(a, b)),
+          avg: Math.round((vals.reduce((a, b) => a + b, 0) / vals.length) * 10) / 10,
+          outOfLimit: vals.filter(out).length,
+        }
+      : { count: 0, min: null, max: null, avg: null, outOfLimit: 0 };
     return {
       from,
       to,
       ...m,
       intervalMinutes: typical ? Math.round(typical / 60000) : null,
-      readings: readings.map((r) => ({ t: r.measuredAt, v: r.value })),
+      stats,
+      readings: chart.map((r) => ({ t: r.measuredAt, v: r.value })),
       summary,
       gaps,
       lastReading,
