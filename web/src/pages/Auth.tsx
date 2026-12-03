@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { api, type User } from '../api';
@@ -25,6 +25,80 @@ function AuthShell({ children }: { children: React.ReactNode }) {
         <div className="card accent">{children}</div>
       </div>
     </div>
+  );
+}
+
+
+// ---------- Anmelden mit Google (nur sichtbar, wenn GOOGLE_CLIENT_ID auf dem Server gesetzt ist) ----------
+type GoogleId = {
+  accounts: { id: {
+    initialize: (o: { client_id: string; callback: (r: { credential: string }) => void }) => void;
+    renderButton: (el: HTMLElement, o: Record<string, unknown>) => void;
+  } };
+};
+declare global {
+  interface Window { google?: GoogleId }
+}
+let gsiPromise: Promise<void> | null = null;
+function loadGsi() {
+  gsiPromise ??= new Promise((resolve, reject) => {
+    const sc = document.createElement('script');
+    sc.src = 'https://accounts.google.com/gsi/client';
+    sc.async = true;
+    sc.onload = () => resolve();
+    sc.onerror = () => { gsiPromise = null; reject(new Error('gsi')); };
+    document.head.appendChild(sc);
+  });
+  return gsiPromise;
+}
+
+function GoogleButton({ onError }: { onError: (msg: string) => void }) {
+  const { t, i18n } = useTranslation();
+  const { setUser } = useAuth();
+  const next = useNext();
+  const navigate = useNavigate();
+  const errText = useErrorText();
+  const box = useRef<HTMLDivElement>(null);
+  const [clientId, setClientId] = useState<string | null>(null);
+
+  useEffect(() => {
+    api.get<{ googleClientId: string | null }>('/auth/config').then((c) => setClientId(c.googleClientId)).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (!clientId || !box.current) return;
+    let alive = true;
+    loadGsi()
+      .then(() => {
+        if (!alive || !box.current || !window.google) return;
+        window.google.accounts.id.initialize({
+          client_id: clientId,
+          callback: async ({ credential }) => {
+            try {
+              setUser(await api.post<User>('/auth/google', { credential, language: i18n.language }));
+              navigate(next, { replace: true });
+            } catch (err) {
+              onError(errText(err));
+            }
+          },
+        });
+        box.current.innerHTML = '';
+        window.google.accounts.id.renderButton(box.current, {
+          theme: 'outline', size: 'large', shape: 'pill', text: 'continue_with',
+          locale: i18n.language, width: Math.min(360, box.current.clientWidth || 320),
+        });
+      })
+      .catch(() => {});
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [clientId, i18n.language]);
+
+  if (!clientId) return null;
+  return (
+    <>
+      <div className="or-divider"><span>{t('or')}</span></div>
+      <div ref={box} className="google-btn" />
+    </>
   );
 }
 
@@ -73,6 +147,7 @@ export function LoginPage() {
           {t('login')}
         </button>
       </form>
+      <GoogleButton onError={setError} />
       <p className="center small mt">
         {t('noAccount')} <Link to={`/register?next=${encodeURIComponent(next)}`}>{t('register')}</Link>
       </p>
@@ -136,6 +211,7 @@ export function RegisterPage() {
           {t('register')}
         </button>
       </form>
+      <GoogleButton onError={setError} />
       <p className="center small mt">
         {t('haveAccount')} <Link to={`/login?next=${encodeURIComponent(next)}`}>{t('login')}</Link>
       </p>

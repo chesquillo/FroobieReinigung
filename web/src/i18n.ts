@@ -62,6 +62,7 @@ const de = {
   back: 'Zurück',
   close: 'Schließen',
   confirmDelete: 'Wirklich löschen?',
+  or: 'oder',
   molds: 'Formen',
   moldName: 'Bezeichnung',
   capacity: 'Fassungsvermögen',
@@ -164,6 +165,7 @@ const de = {
   hello: 'Hallo, {{name}}',
   errors: {
     INVALID_CREDENTIALS: 'Benutzername oder Passwort falsch.',
+    GOOGLE_LOGIN_FAILED: 'Anmeldung mit Google fehlgeschlagen. Bitte erneut versuchen.',
     REASON_REQUIRED: 'Bitte einen Grund angeben (mind. 5 Zeichen).',
     USER_DISABLED: 'Dieses Konto ist deaktiviert.',
     USERNAME_TAKEN: 'Benutzername ist bereits vergeben.',
@@ -247,6 +249,7 @@ const en: Dict = {
   back: 'Back',
   close: 'Close',
   confirmDelete: 'Really delete?',
+  or: 'or',
   molds: 'Molds',
   moldName: 'Name',
   capacity: 'Capacity',
@@ -349,6 +352,7 @@ const en: Dict = {
   hello: 'Hello, {{name}}',
   errors: {
     INVALID_CREDENTIALS: 'Wrong username or password.',
+    GOOGLE_LOGIN_FAILED: 'Google sign-in failed. Please try again.',
     REASON_REQUIRED: 'Please give a reason (at least 5 characters).',
     USER_DISABLED: 'This account is disabled.',
     USERNAME_TAKEN: 'Username already taken.',
@@ -430,6 +434,7 @@ const es: Dict = {
   back: 'Volver',
   close: 'Cerrar',
   confirmDelete: '¿Seguro que quieres eliminarlo?',
+  or: 'o',
   molds: 'Moldes',
   moldName: 'Nombre',
   capacity: 'Capacidad',
@@ -532,6 +537,7 @@ const es: Dict = {
   hello: 'Hola, {{name}}',
   errors: {
     INVALID_CREDENTIALS: 'Usuario o contraseña incorrectos.',
+    GOOGLE_LOGIN_FAILED: 'No se pudo iniciar sesión con Google. Inténtalo de nuevo.',
     REASON_REQUIRED: 'Indica un motivo (mínimo 5 caracteres).',
     USER_DISABLED: 'Esta cuenta está desactivada.',
     USERNAME_TAKEN: 'El usuario ya existe.',

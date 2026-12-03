@@ -247,3 +247,8 @@ td { padding: 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
 .mold img, .mold .mold-ph { width: 100%; aspect-ratio: 1; object-fit: contain; background: #fff; border-radius: 8px; }
 .mold .mold-ph { display: flex; align-items: center; justify-content: center; font-size: 2rem; background: var(--cream); }
 .mold .badge { align-self: flex-start; }
+
+/* Anmelden mit Google */
+.or-divider { display: flex; align-items: center; gap: 10px; margin: 16px 0 12px; color: var(--muted); font-size: .85rem; }
+.or-divider::before, .or-divider::after { content: ''; flex: 1; height: 1px; background: var(--line); }
+.google-btn { display: flex; justify-content: center; min-height: 44px; }

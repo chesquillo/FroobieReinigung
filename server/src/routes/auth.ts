@@ -2,7 +2,9 @@ import type { FastifyInstance, FastifyReply } from 'fastify';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import { COOKIE_NAME, publicUser, requireAuth } from '../auth.js';
+import crypto from 'node:crypto';
 import { LANGS, prisma } from '../lib.js';
+import { GOOGLE_CLIENT_ID, verifyGoogleIdToken } from '../google.js';
 
 export const usernameSchema = z
   .string()
@@ -79,6 +81,39 @@ export default async function authRoutes(app: FastifyInstance) {
       return reply.code(401).send({ error: 'INVALID_CREDENTIALS' });
     }
     if (!user.active) return reply.code(403).send({ error: 'USER_DISABLED' });
+    await setSession(app, reply, user.id);
+    return publicUser(user);
+  });
+
+  // Öffentliche Einstellungen für die Anmeldeseite (Google-Button nur, wenn konfiguriert)
+  app.get('/auth/config', async () => ({ googleClientId: GOOGLE_CLIENT_ID || null }));
+
+  // Anmelden / Registrieren mit Google: gleiche E-Mail = gleiches Konto
+  app.post('/auth/google', limited, async (req, reply) => {
+    const { credential, language } = z
+      .object({ credential: z.string().min(20).max(5000), language: z.enum(LANGS).default('de') })
+      .parse(req.body);
+    const profile = await verifyGoogleIdToken(credential);
+    if (!profile) return reply.code(401).send({ error: 'GOOGLE_LOGIN_FAILED' });
+
+    let user = await prisma.user.findFirst({ where: { email: profile.email } });
+    if (user && !user.active) return reply.code(403).send({ error: 'USER_DISABLED' });
+    if (!user) {
+      // Benutzername aus der E-Mail ableiten, bei Bedarf mit Zahl eindeutig machen
+      const base = (profile.email.split('@')[0].toLowerCase().replace(/[^a-z0-9._-]/g, '') || 'user').slice(0, 24).padEnd(3, '0');
+      let username = base;
+      for (let i = 2; await prisma.user.findUnique({ where: { username } }); i++) username = `${base}${i}`;
+      user = await prisma.user.create({
+        data: {
+          username,
+          fullName: profile.name.slice(0, 80),
+          email: profile.email,
+          language,
+          // Kein bekanntes Passwort: Anmeldung per Google; die Verwaltung kann ein Passwort setzen
+          passwordHash: await bcrypt.hash(crypto.randomBytes(32).toString('hex'), 10),
+        },
+      });
+    }
     await setSession(app, reply, user.id);
     return publicUser(user);
   });
