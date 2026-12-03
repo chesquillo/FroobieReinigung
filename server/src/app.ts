@@ -12,6 +12,7 @@ import { COOKIE_NAME } from './auth.js';
 import { config, prisma, WEB_DIST } from './lib.js';
 import authRoutes from './routes/auth.js';
 import machineRoutes from './routes/machines.js';
+import temperatureRoutes from './routes/temperatures.js';
 import recordRoutes from './routes/records.js';
 import incidentRoutes from './routes/incidents.js';
 import maintenanceRoutes from './routes/maintenance.js';
@@ -67,6 +68,7 @@ export async function buildApp(opts: { logger?: boolean } = {}) {
     async (api) => {
       await api.register(authRoutes);
       await api.register(machineRoutes);
+      await api.register(temperatureRoutes);
       await api.register(recordRoutes);
       await api.register(incidentRoutes);
       await api.register(maintenanceRoutes);

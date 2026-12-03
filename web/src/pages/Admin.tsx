@@ -1,3 +1,4 @@
+import { TemperaturePanel } from '../temperature';
 import { useEffect, useState } from 'react';
 import { Link, NavLink, Outlet, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -379,6 +380,7 @@ export function MachineAdminPage() {
       </div>
 
       <MoldsEditor machineId={m.id} molds={data.molds ?? []} onChange={reload} />
+      <TemperaturePanel machineId={m.id} admin />
 
       <div className="row between mt">
         <h2 style={{ margin: 0 }}>{t('cleaningPlans')}</h2>

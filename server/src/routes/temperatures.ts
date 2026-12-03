@@ -1,0 +1,177 @@
+import type { FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import { requireAdmin, requireAuth } from '../auth.js';
+import { audit, dateInTz, prisma, todayStr } from '../lib.js';
+import { localToUtc, parseTemperatureCsv } from '../temperature.js';
+
+const idParam = z.object({ id: z.coerce.number().int() });
+const dateStr = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+
+function dayStartUtc(date: string) {
+  const [y, m, d] = date.split('-').map(Number);
+  return localToUtc(y, m, d, 0, 0, 0);
+}
+function addDays(date: string, n: number) {
+  const d = new Date(date + 'T12:00:00Z');
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+export default async function temperatureRoutes(app: FastifyInstance) {
+  // Grenzwerte und Fühlername pro Anlage (z. B. Tiefkühlzelle)
+  app.patch('/machines/:id/temperature-settings', { preHandler: requireAdmin }, async (req) => {
+    const { id } = idParam.parse(req.params);
+    const data = z
+      .object({
+        tempMin: z.coerce.number().min(-100).max(150).nullable(),
+        tempMax: z.coerce.number().min(-100).max(150).nullable(),
+        sensorName: z.string().trim().max(150).nullable(),
+      })
+      .partial()
+      .parse(req.body);
+    const before = await prisma.machine.findUniqueOrThrow({
+      where: { id },
+      select: { tempMin: true, tempMax: true, sensorName: true },
+    });
+    const m = await prisma.machine.update({ where: { id }, data });
+    await audit(req.currentUser!.id, 'TEMP_SETTINGS_UPDATE', { machineId: id, before, after: data });
+    return { tempMin: m.tempMin, tempMax: m.tempMax, sensorName: m.sensorName };
+  });
+
+  // Import einer Exportdatei (CSV/TXT) – doppelte Zeitpunkte werden übersprungen
+  app.post(
+    '/machines/:id/temperatures/import',
+    { preHandler: requireAdmin, bodyLimit: 20 * 1024 * 1024 },
+    async (req, reply) => {
+      const { id } = idParam.parse(req.params);
+      const { fileName, content } = z
+        .object({ fileName: z.string().trim().max(200).optional(), content: z.string().min(1) })
+        .parse(req.body);
+      await prisma.machine.findUniqueOrThrow({ where: { id } });
+      const parsed = parseTemperatureCsv(content);
+      if (parsed.readings.length === 0) {
+        return reply.code(400).send({ error: 'NO_TEMPERATURES_FOUND', invalidLines: parsed.invalidLines });
+      }
+      const fromAt = parsed.readings[0].measuredAt;
+      const toAt = parsed.readings[parsed.readings.length - 1].measuredAt;
+      const existing = await prisma.temperatureReading.findMany({
+        where: { machineId: id, measuredAt: { gte: fromAt, lte: toAt } },
+        select: { measuredAt: true },
+      });
+      const have = new Set(existing.map((e) => e.measuredAt.getTime()));
+      const fresh = parsed.readings.filter((r) => !have.has(r.measuredAt.getTime()));
+      const imp = await prisma.$transaction(async (tx) => {
+        const imp = await tx.temperatureImport.create({
+          data: {
+            machineId: id,
+            userId: req.currentUser!.id,
+            fileName: fileName ?? null,
+            fromAt,
+            toAt,
+            added: fresh.length,
+            skipped: parsed.readings.length - fresh.length,
+          },
+        });
+        for (let i = 0; i < fresh.length; i += 500) {
+          await tx.temperatureReading.createMany({
+            data: fresh.slice(i, i + 500).map((r) => ({ machineId: id, measuredAt: r.measuredAt, value: r.value, importId: imp.id })),
+          });
+        }
+        return imp;
+      });
+      await audit(req.currentUser!.id, 'TEMP_IMPORT', {
+        machineId: id,
+        importId: imp.id,
+        fileName,
+        from: fromAt,
+        to: toAt,
+        added: imp.added,
+        skipped: imp.skipped,
+        invalidLines: parsed.invalidLines,
+      });
+      return { ...imp, invalidLines: parsed.invalidLines, column: parsed.column ?? null };
+    },
+  );
+
+  // Fehlimport rückgängig machen (nur mit Begründung, protokolliert)
+  app.delete('/temperature-imports/:id', { preHandler: requireAdmin }, async (req, reply) => {
+    const { id } = idParam.parse(req.params);
+    const { reason } = z.object({ reason: z.string().trim().default('') }).parse(req.body ?? {});
+    if (reason.length < 5) return reply.code(400).send({ error: 'REASON_REQUIRED' });
+    const imp = await prisma.temperatureImport.findUnique({ where: { id } });
+    if (!imp) return reply.code(404).send({ error: 'NOT_FOUND' });
+    const removed = await prisma.$transaction(async (tx) => {
+      const r = await tx.temperatureReading.deleteMany({ where: { importId: id } });
+      await tx.temperatureImport.delete({ where: { id } });
+      return r.count;
+    });
+    await audit(req.currentUser!.id, 'TEMP_IMPORT_DELETED', { import: imp, removedReadings: removed, reason });
+    return { ok: true, removed };
+  });
+
+  // Messwerte + Tageszusammenfassung für einen Zeitraum (Ortsdatum, inklusive)
+  app.get('/machines/:id/temperatures', { preHandler: requireAuth }, async (req) => {
+    const { id } = idParam.parse(req.params);
+    const q = z.object({ from: dateStr.optional(), to: dateStr.optional() }).parse(req.query);
+    const to = q.to ?? todayStr();
+    const from = q.from ?? to;
+    const m = await prisma.machine.findUniqueOrThrow({
+      where: { id },
+      select: { tempMin: true, tempMax: true, sensorName: true },
+    });
+    const readings = await prisma.temperatureReading.findMany({
+      where: { machineId: id, measuredAt: { gte: dayStartUtc(from), lt: dayStartUtc(addDays(to, 1)) } },
+      orderBy: { measuredAt: 'asc' },
+      select: { measuredAt: true, value: true },
+    });
+    const out = (v: number) => (m.tempMax != null && v > m.tempMax) || (m.tempMin != null && v < m.tempMin);
+
+    const days: Record<string, { date: string; count: number; min: number; max: number; avg: number; outOfLimit: number }> = {};
+    for (const r of readings) {
+      const d = dateInTz(r.measuredAt);
+      const s = (days[d] ??= { date: d, count: 0, min: Infinity, max: -Infinity, avg: 0, outOfLimit: 0 });
+      s.count++;
+      s.min = Math.min(s.min, r.value);
+      s.max = Math.max(s.max, r.value);
+      s.avg += r.value;
+      if (out(r.value)) s.outOfLimit++;
+    }
+    const summary = [];
+    for (let d = from; d <= to; d = addDays(d, 1)) {
+      const s = days[d];
+      summary.push(s ? { ...s, avg: Math.round((s.avg / s.count) * 10) / 10 } : { date: d, count: 0, min: null, max: null, avg: null, outOfLimit: 0 });
+      if (summary.length > 400) break;
+    }
+
+    // Lücken: Abstand > 3× üblicher Messabstand (mind. 1 h)
+    const deltas = readings.slice(1).map((r, i) => r.measuredAt.getTime() - readings[i].measuredAt.getTime()).sort((a, b) => a - b);
+    const typical = deltas.length ? deltas[Math.floor(deltas.length / 2)] : 0;
+    const gapMs = Math.max(3 * typical, 60 * 60 * 1000);
+    const gaps = [];
+    for (let i = 1; i < readings.length; i++) {
+      if (readings[i].measuredAt.getTime() - readings[i - 1].measuredAt.getTime() > gapMs) {
+        gaps.push({ from: readings[i - 1].measuredAt, to: readings[i].measuredAt });
+      }
+    }
+    const lastReading = await prisma.temperatureReading.findFirst({
+      where: { machineId: id },
+      orderBy: { measuredAt: 'desc' },
+      select: { measuredAt: true, value: true },
+    });
+    const imports =
+      req.currentUser!.role === 'ADMIN'
+        ? await prisma.temperatureImport.findMany({ where: { machineId: id }, orderBy: { createdAt: 'desc' }, take: 10 })
+        : [];
+    return {
+      from,
+      to,
+      ...m,
+      intervalMinutes: typical ? Math.round(typical / 60000) : null,
+      readings: readings.map((r) => ({ t: r.measuredAt, v: r.value })),
+      summary,
+      gaps,
+      lastReading,
+      imports,
+    };
+  });
+}

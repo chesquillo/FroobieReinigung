@@ -43,6 +43,11 @@ model Machine {
   incidents    Incident[]
   maintenance  MaintenanceLog[]
   molds        MoldType[]
+  tempMin      Float?
+  tempMax      Float?
+  sensorName   String?
+  temperatures TemperatureReading[]
+  tempImports  TemperatureImport[]
 }
 
 // Formen (z. B. Eisformen) einer Maschine/Station: Typ, Fassungsvermögen, Anzahl, Regalplatz (Aufkleber)
@@ -152,5 +157,34 @@ model AuditLog {
   user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
   action    String
   details   String?
+  createdAt DateTime @default(now())
+}
+
+// Messwerte eines Temperaturfühlers (z. B. testo Saveris), Zeitpunkt in UTC
+model TemperatureReading {
+  id         Int      @id @default(autoincrement())
+  machineId  Int
+  machine    Machine  @relation(fields: [machineId], references: [id], onDelete: Cascade)
+  measuredAt DateTime
+  value      Float
+  importId   Int?
+  createdAt  DateTime @default(now())
+
+  @@unique([machineId, measuredAt])
+  @@index([machineId, measuredAt])
+}
+
+// Protokoll jedes Imports (wer, wann, welche Datei, wie viele Werte)
+model TemperatureImport {
+  id        Int      @id @default(autoincrement())
+  machineId Int
+  machine   Machine  @relation(fields: [machineId], references: [id], onDelete: Cascade)
+  userId    Int?
+  source    String   @default("CSV")
+  fileName  String?
+  fromAt    DateTime?
+  toAt      DateTime?
+  added     Int      @default(0)
+  skipped   Int      @default(0)
   createdAt DateTime @default(now())
 }

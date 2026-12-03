@@ -1,3 +1,4 @@
+import { TemperaturePanel } from '../temperature';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -211,6 +212,7 @@ export function MachinePage() {
       ))}
 
       <MoldList molds={data.molds ?? []} />
+      <TemperaturePanel machineId={data.machine.id} />
 
       {data.openIncidents.length > 0 && (
         <>

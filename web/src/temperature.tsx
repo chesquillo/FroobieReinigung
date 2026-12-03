@@ -1,0 +1,319 @@
+import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { api } from './api';
+import { useErrorText, useLoad, useToast } from './components';
+
+interface TempData {
+  from: string;
+  to: string;
+  tempMin: number | null;
+  tempMax: number | null;
+  sensorName: string | null;
+  intervalMinutes: number | null;
+  readings: { t: string; v: number }[];
+  summary: { date: string; count: number; min: number | null; max: number | null; avg: number | null; outOfLimit: number }[];
+  gaps: { from: string; to: string }[];
+  lastReading: { measuredAt: string; value: number } | null;
+  imports: { id: number; fileName: string | null; fromAt: string; toAt: string; added: number; skipped: number; createdAt: string }[];
+}
+
+const TZ = 'Europe/Berlin';
+const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(new Date());
+function addDays(date: string, n: number) {
+  const d = new Date(date + 'T12:00:00Z');
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+const fmtDate = (d: string) => d.split('-').reverse().join('.');
+const fmtDateTime = (iso: string) =>
+  new Intl.DateTimeFormat('de-DE', { timeZone: TZ, day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(iso));
+const fmtT = (v: number | null) => (v == null ? '–' : `${v.toFixed(1).replace('.', ',')} °C`);
+
+/** Datei lesen: UTF-8, UTF-16 (BOM) oder Windows-1252 (ältere Excel/testo-Exporte) */
+async function readText(file: File): Promise<string> {
+  const buf = new Uint8Array(await file.arrayBuffer());
+  if (buf[0] === 0xff && buf[1] === 0xfe) return new TextDecoder('utf-16le').decode(buf);
+  if (buf[0] === 0xfe && buf[1] === 0xff) return new TextDecoder('utf-16be').decode(buf);
+  const utf8 = new TextDecoder('utf-8').decode(buf);
+  return utf8.includes('�') ? new TextDecoder('windows-1252').decode(buf) : utf8;
+}
+
+function TempChart({ data, from, to }: { data: TempData; from: string; to: string }) {
+  const { t } = useTranslation();
+  const W = 720;
+  const H = 320;
+  const P = { l: 62, r: 14, t: 16, b: 40 };
+  const x0 = new Date(from + 'T00:00:00').getTime();
+  const x1 = new Date(addDays(to, 1) + 'T00:00:00').getTime();
+  const vals = data.readings.map((r) => r.v);
+  const lims = [data.tempMin, data.tempMax].filter((v): v is number => v != null);
+  if (!vals.length) return <p className="muted center">{t('noTemperatures')}</p>;
+  let y0 = Math.floor(Math.min(...vals, ...lims) - 1);
+  let y1 = Math.ceil(Math.max(...vals, ...lims) + 1);
+  if (y1 - y0 < 4) {
+    y0 -= 2;
+    y1 += 2;
+  }
+  const X = (ms: number) => P.l + ((ms - x0) / (x1 - x0)) * (W - P.l - P.r);
+  const Y = (v: number) => P.t + ((y1 - v) / (y1 - y0)) * (H - P.t - P.b);
+  const out = (v: number) => (data.tempMax != null && v > data.tempMax) || (data.tempMin != null && v < data.tempMin);
+
+  // Linie bei Lücken unterbrechen
+  const gapStarts = new Set(data.gaps.map((g) => new Date(g.to).getTime()));
+  let d = '';
+  for (const r of data.readings) {
+    const ms = new Date(r.t).getTime();
+    d += `${d === '' || gapStarts.has(ms) ? 'M' : 'L'}${X(ms).toFixed(1)},${Y(r.v).toFixed(1)} `;
+  }
+  const step = y1 - y0 > 20 ? 5 : y1 - y0 > 8 ? 2 : 1;
+  const yTicks: number[] = [];
+  for (let v = Math.ceil(y0 / step) * step; v <= y1; v += step) yTicks.push(v);
+  const days = Math.round((x1 - x0) / 86400000);
+  const xTicks: { ms: number; label: string }[] = [];
+  if (days <= 1) {
+    for (let h = 0; h <= 24; h += 6) xTicks.push({ ms: x0 + h * 3600000, label: `${String(h).padStart(2, '0')}:00` });
+  } else {
+    for (let i = 0; i <= days; i++) {
+      const dd = addDays(from, i);
+      xTicks.push({ ms: new Date(dd + 'T00:00:00').getTime(), label: i < days && (days <= 7 || i % 5 === 0) ? fmtDate(dd).slice(0, 5) : '' });
+    }
+  }
+
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} className="temp-chart" role="img" aria-label={t('temperatureChart')}>
+      {yTicks.map((v) => (
+        <g key={v}>
+          <line x1={P.l} x2={W - P.r} y1={Y(v)} y2={Y(v)} className="grid" />
+          <text x={P.l - 6} y={Y(v) + 7} textAnchor="end">
+            {v}°
+          </text>
+        </g>
+      ))}
+      {xTicks.map((tk) => (
+        <g key={tk.ms}>
+          <line x1={X(tk.ms)} x2={X(tk.ms)} y1={P.t} y2={H - P.b} className="grid" />
+          <text x={X(tk.ms) + (days > 1 ? 4 : 0)} y={H - 10} textAnchor={days > 1 ? 'start' : 'middle'}>
+            {tk.label}
+          </text>
+        </g>
+      ))}
+      {data.gaps.map((g, i) => (
+        <rect
+          key={i}
+          x={X(Math.max(new Date(g.from).getTime(), x0))}
+          width={Math.max(2, X(Math.min(new Date(g.to).getTime(), x1)) - X(Math.max(new Date(g.from).getTime(), x0)))}
+          y={P.t}
+          height={H - P.t - P.b}
+          className="gap"
+        />
+      ))}
+      {data.tempMax != null && (
+        <>
+          <line x1={P.l} x2={W - P.r} y1={Y(data.tempMax)} y2={Y(data.tempMax)} className="limit" />
+          <text x={W - P.r - 4} y={Y(data.tempMax) - 8} textAnchor="end" className="limit-label">
+            max {data.tempMax}°C
+          </text>
+        </>
+      )}
+      {data.tempMin != null && (
+        <>
+          <line x1={P.l} x2={W - P.r} y1={Y(data.tempMin)} y2={Y(data.tempMin)} className="limit" />
+          <text x={W - P.r - 4} y={Y(data.tempMin) + 22} textAnchor="end" className="limit-label">
+            min {data.tempMin}°C
+          </text>
+        </>
+      )}
+      <path d={d} className="line" />
+      {data.readings.filter((r) => out(r.v)).map((r) => (
+        <circle key={r.t} cx={X(new Date(r.t).getTime())} cy={Y(r.v)} r={5} className="out" />
+      ))}
+    </svg>
+  );
+}
+
+/** Temperaturüberwachung einer Anlage (z. B. Tiefkühlzelle): Diagramm, Tageswerte, Import (Admin). */
+export function TemperaturePanel({ machineId, admin = false }: { machineId: number; admin?: boolean }) {
+  const { t } = useTranslation();
+  const toast = useToast();
+  const errText = useErrorText();
+  const [to, setTo] = useState(today());
+  const [range, setRange] = useState<1 | 7 | 30>(1);
+  const from = addDays(to, -(range - 1));
+  const { data, reload } = useLoad<TempData>(`/machines/${machineId}/temperatures?from=${from}&to=${to}`);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+  const [error, setError] = useState('');
+  const [limits, setLimits] = useState<{ tempMin: string; tempMax: string; sensorName: string } | null>(null);
+
+  if (!data) return null;
+  if (!admin && data.readings.length === 0 && !data.lastReading) return null;
+
+  const stale = data.lastReading && Date.now() - new Date(data.lastReading.measuredAt).getTime() > 24 * 3600000;
+  const outTotal = data.summary.reduce((s, d) => s + d.outOfLimit, 0);
+  const lim = limits ?? {
+    tempMin: data.tempMin?.toString() ?? '',
+    tempMax: data.tempMax?.toString() ?? '',
+    sensorName: data.sensorName ?? '',
+  };
+
+  const importFile = async (input: HTMLInputElement) => {
+    const f = input.files?.[0];
+    input.value = '';
+    if (!f) return;
+    setBusy(true);
+    setError('');
+    setMsg('');
+    try {
+      const content = await readText(f);
+      const r = await api.post<{ added: number; skipped: number; invalidLines: number; fromAt: string; toAt: string }>(
+        `/machines/${machineId}/temperatures/import`,
+        { fileName: f.name, content },
+      );
+      setMsg(t('tempImported', { added: r.added, skipped: r.skipped, from: fmtDateTime(r.fromAt), to: fmtDateTime(r.toAt) }));
+      reload();
+    } catch (err) {
+      setError(errText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const saveLimits = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    const num = (s: string) => (s.trim() === '' ? null : Number(s.replace(',', '.')));
+    try {
+      await api.patch(`/machines/${machineId}/temperature-settings`, {
+        tempMin: num(lim.tempMin),
+        tempMax: num(lim.tempMax),
+        sensorName: lim.sensorName.trim() || null,
+      });
+      toast(t('saved'));
+      setLimits(null);
+      reload();
+    } catch (err) {
+      setError(errText(err));
+    }
+  };
+
+  const deleteImport = async (id: number) => {
+    const reason = window.prompt(t('deleteImportReason'));
+    if (reason === null) return;
+    try {
+      await api.del(`/temperature-imports/${id}`, { reason });
+      toast(t('saved'));
+      reload();
+    } catch (err) {
+      setError(errText(err));
+    }
+  };
+
+  return (
+    <div className="card">
+      <h2 style={{ marginTop: 0 }}>🌡 {t('temperatureMonitoring')}</h2>
+      {data.sensorName && <p className="small muted">{t('sensor')}: {data.sensorName}</p>}
+
+      {data.lastReading ? (
+        <p className={stale ? 'alert error small' : 'small'}>
+          {t('lastReading')}: <b>{fmtT(data.lastReading.value)}</b> · {fmtDateTime(data.lastReading.measuredAt)}
+          {stale && <><br />⚠ {t('tempStale')}</>}
+        </p>
+      ) : (
+        <p className="small muted">{t('noTemperatures')}</p>
+      )}
+
+      <div className="row wrap" style={{ gap: 6, margin: '8px 0' }}>
+        <button className="btn ghost small" onClick={() => setTo(addDays(to, -range))}>‹</button>
+        <strong style={{ minWidth: 150, textAlign: 'center' }}>
+          {range === 1 ? fmtDate(to) : `${fmtDate(from)} – ${fmtDate(to)}`}
+        </strong>
+        <button className="btn ghost small" onClick={() => setTo(addDays(to, range))} disabled={to >= today()}>›</button>
+        {([1, 7, 30] as const).map((r) => (
+          <button key={r} className={`btn small ${range === r ? '' : 'ghost'}`} onClick={() => setRange(r)}>
+            {t(r === 1 ? 'day' : r === 7 ? 'week' : 'month')}
+          </button>
+        ))}
+      </div>
+
+      <TempChart data={data} from={from} to={to} />
+
+      {range === 1 ? (
+        <div className="temp-stats">
+          <span>{t('min')}: <b>{fmtT(data.summary[0]?.min ?? null)}</b></span>
+          <span>{t('max')}: <b>{fmtT(data.summary[0]?.max ?? null)}</b></span>
+          <span>Ø <b>{fmtT(data.summary[0]?.avg ?? null)}</b></span>
+          <span>{t('readings')}: <b>{data.readings.length}</b></span>
+          <span className={outTotal ? 'badge red' : 'badge'}>{t('outOfLimit')}: {outTotal}</span>
+        </div>
+      ) : (
+        <div className="table-wrap">
+          <table className="table small">
+            <thead>
+              <tr>
+                <th>{t('date')}</th><th>{t('min')}</th><th>{t('max')}</th><th>Ø</th><th>{t('readings')}</th><th>{t('outOfLimit')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.summary.map((s) => (
+                <tr key={s.date} className={s.outOfLimit ? 'bad' : s.count === 0 ? 'muted' : ''}>
+                  <td>{fmtDate(s.date)}</td><td>{fmtT(s.min)}</td><td>{fmtT(s.max)}</td><td>{fmtT(s.avg)}</td><td>{s.count}</td><td>{s.outOfLimit}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {data.gaps.length > 0 && (
+        <p className="small" style={{ color: 'var(--red)' }}>
+          ⚠ {t('tempGaps')}: {data.gaps.map((g) => `${fmtDateTime(g.from)} → ${fmtDateTime(g.to)}`).join(' · ')}
+        </p>
+      )}
+
+      {admin && (
+        <>
+          <hr />
+          <h3>{t('tempImport')}</h3>
+          <p className="small muted">{t('tempImportHint')}</p>
+          <label className={`btn ${busy ? 'ghost' : ''}`}>
+            {busy ? t('loading') : `📄 ${t('chooseFile')}`}
+            <input type="file" accept=".csv,.txt,text/csv,text/plain" hidden disabled={busy} onChange={(e) => importFile(e.currentTarget)} />
+          </label>
+          {msg && <p className="small" style={{ color: 'var(--green-700)' }}>✓ {msg}</p>}
+          {error && <div className="alert error">{error}</div>}
+
+          <form onSubmit={saveLimits} className="grid mt" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 8 }}>
+            <label>
+              {t('tempMax')}
+              <input inputMode="decimal" value={lim.tempMax} onChange={(e) => setLimits({ ...lim, tempMax: e.target.value })} placeholder="-18" />
+            </label>
+            <label>
+              {t('tempMin')}
+              <input inputMode="decimal" value={lim.tempMin} onChange={(e) => setLimits({ ...lim, tempMin: e.target.value })} />
+            </label>
+            <label>
+              {t('sensor')}
+              <input value={lim.sensorName} onChange={(e) => setLimits({ ...lim, sensorName: e.target.value })} />
+            </label>
+            <button className="btn" style={{ alignSelf: 'end' }}>{t('save')}</button>
+          </form>
+          <p className="small muted">{t('tempLimitHint')}</p>
+
+          {data.imports.length > 0 && (
+            <>
+              <h3>{t('tempImports')}</h3>
+              <ul className="small">
+                {data.imports.map((i) => (
+                  <li key={i.id}>
+                    {fmtDateTime(i.createdAt)} · {i.fileName ?? '–'} · +{i.added} ({fmtDateTime(i.fromAt)} → {fmtDateTime(i.toAt)}){' '}
+                    <button className="btn ghost small" onClick={() => deleteImport(i.id)}>🗑</button>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
