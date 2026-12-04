@@ -1,3 +1,4 @@
+import { loadSkipper } from '../calendar.js';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { requireAdmin } from '../auth.js';
@@ -31,7 +32,8 @@ async function compliance(from: string, to: string, machineId?: number, lang = '
     select: { planId: true, date: true },
   });
   const doneSet = new Set(records.map((r) => `${r.planId}|${r.date}`));
-  const per = new Map<number, { label: string; number: number; scheduled: number; done: number }>();
+  const per = new Map<number, { label: string; number: number; scheduled: number; done: number; notRequired: number }>();
+  const { skip } = await loadSkipper(from, end, machineId);
   const missed: { date: string; label: string; plan: string; strict: boolean }[] = [];
   let days = 0;
   for (let d = from; d <= end && days < 400; d = addDays(d, 1), days++) {
@@ -41,7 +43,13 @@ async function compliance(from: string, to: string, machineId?: number, lang = '
       const isDone = doneSet.has(`${p.id}|${d}`);
       if (d === today && !isDone) continue; // hoy todavía se puede hacer: no cuenta como no realizada
       const label = `Nº${p.machine.number} ${p.machine.name}`;
-      const e = per.get(p.machineId) ?? { label, number: p.machine.number, scheduled: 0, done: 0 };
+      const e = per.get(p.machineId) ?? { label, number: p.machine.number, scheduled: 0, done: 0, notRequired: 0 };
+      if (!isDone && skip(p.machineId, d)) {
+        // entfällt (Feiertag, kein Produktionstag, Anlage nicht in Benutzung): weder Soll noch Fehlbestand
+        e.notRequired++;
+        per.set(p.machineId, e);
+        continue;
+      }
       e.scheduled++;
       if (isDone) e.done++;
       else missed.push({ date: d, label, plan: localName(p.name, lang), strict: isStrictOn(p, d) });

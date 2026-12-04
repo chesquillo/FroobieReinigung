@@ -1,4 +1,5 @@
 import { TemperaturePanel } from '../temperature';
+import { DayBanner, IdleToday, skipText, type Skip } from '../calendar';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -10,11 +11,11 @@ import { formatDate, formatDateTime, LANGUAGES } from '../i18n';
 export function HomePage() {
   const { t, i18n } = useTranslation();
   const { user } = useAuth();
-  const { data } = useLoad<{ date: string; machines: Machine[] }>('/machines', [i18n.language]);
+  const { data } = useLoad<{ date: string; day?: Skip | null; machines: Machine[] }>('/machines', [i18n.language]);
   if (!data) return <Loading />;
   const scheduled = data.machines.filter((m) => m.tasks!.length > 0);
   const others = data.machines.filter((m) => m.tasks!.length === 0);
-  const strictToday = scheduled.some((m) => m.tasks!.some((tk) => tk.strict));
+  const strictToday = scheduled.some((m) => m.tasks!.some((tk) => tk.strict && !tk.done && !tk.notRequired));
 
   return (
     <>
@@ -22,7 +23,8 @@ export function HomePage() {
       <p className="muted" style={{ marginTop: -6, textTransform: 'capitalize' }}>
         {formatDate(data.date, i18n.language)}
       </p>
-      {strictToday && <div className="alert info">⭐ {t('strictInfo')}</div>}
+      <DayBanner day={data.day} />
+      {strictToday && !data.day && <div className="alert info">⭐ {t('strictInfo')}</div>}
       <div className="card warn small">📱 {t('scanHint')}</div>
       <div className="grid">
         {scheduled.map((m) => (
@@ -47,8 +49,10 @@ function MachineCard({ m }: { m: Machine }) {
   const { t } = useTranslation();
   const tasks = m.tasks ?? [];
   const allDone = tasks.length > 0 && tasks.every((tk) => tk.done);
+  const pending = tasks.filter((tk) => !tk.done && !tk.notRequired);
+  const skipped = !allDone && pending.length === 0 ? tasks.find((tk) => tk.notRequired)?.notRequired : null;
   return (
-    <Link to={`/machine/${m.id}`} className={`card machine-card ${allDone ? 'accent' : tasks.length ? 'warn' : ''}`}>
+    <Link to={`/machine/${m.id}`} className={`card machine-card ${allDone ? 'accent' : pending.length ? 'warn' : ''}`}>
       {m.photoUrl ? <img src={m.photoUrl} alt="" className="thumb" /> : <span className="thumb" />}
       <div style={{ flex: 1, minWidth: 0 }}>
         <div className="row" style={{ gap: 6 }}>
@@ -58,12 +62,14 @@ function MachineCard({ m }: { m: Machine }) {
         <div className="row mt" style={{ gap: 6, marginTop: 6 }}>
           {tasks.length === 0 ? (
             <span className="badge grey">—</span>
+          ) : skipped ? (
+            <span className="badge grey">⏸️ {skipText(t, skipped)}</span>
           ) : allDone ? (
             <span className="badge">✓ {t('done')}</span>
           ) : (
             <span className="badge yellow">⏳ {t('pending')}</span>
           )}
-          {tasks.some((tk) => tk.strict) && <span className="badge blue">⭐ {t('strictDay')}</span>}
+          {!skipped && tasks.some((tk) => tk.strict) && <span className="badge blue">⭐ {t('strictDay')}</span>}
           {!!m.openIncidents && <span className="badge red">⚠ {m.openIncidents}</span>}
         </div>
       </div>
@@ -190,7 +196,7 @@ export function MachinePage() {
       </h2>
       {data.tasks.length === 0 && <div className="card muted">{t('notScheduledToday')}</div>}
       {data.tasks.map((tk) => (
-        <div key={tk.planId} className={`card ${tk.done ? 'accent' : 'warn'}`}>
+        <div key={tk.planId} className={`card ${tk.done ? 'accent' : tk.notRequired ? '' : 'warn'}`}>
           <div className="row between">
             <strong>{tk.planName}</strong>
             {tk.strict && <span className="badge blue">⭐ {t('strictDay')}</span>}
@@ -203,6 +209,13 @@ export function MachinePage() {
                 →
               </Link>
             </div>
+          ) : tk.notRequired ? (
+            <div className="row between">
+              <span className="badge grey">⏸️ {skipText(t, tk.notRequired)} – {t('noCleaningRequired')}</span>
+              <button className="btn ghost small" onClick={() => setActivePlanId(tk.planId)}>
+                🧽 {t('cleanAnyway')}
+              </button>
+            </div>
           ) : (
             <button className="btn block big" onClick={() => setActivePlanId(tk.planId)}>
               🧽 {t('startCleaning')}
@@ -210,6 +223,9 @@ export function MachinePage() {
           )}
         </div>
       ))}
+      {data.tasks.length > 0 && (
+        <IdleToday machineId={m.id} hasPending={data.tasks.some((tk) => !tk.done && !tk.notRequired)} onChange={reload} />
+      )}
 
       <MoldList molds={data.molds ?? []} />
       <TemperaturePanel machineId={data.machine.id} />

@@ -1,3 +1,4 @@
+import { loadSkipper } from './calendar.js';
 import type { FastifyRequest } from 'fastify';
 import crypto from 'node:crypto';
 import type { CleaningPlan, PlanStep } from '@prisma/client';
@@ -69,6 +70,8 @@ export async function machineTasks(machineId: number, date: string, lang: string
     include: { user: true },
     orderBy: { completedAt: 'asc' },
   });
+  // Feiertag / kein Produktionstag / Anlage nicht in Benutzung → Reinigung entfällt (kann trotzdem erfolgen)
+  const notRequired = (await loadSkipper(date, date, machineId)).skip(machineId, date);
   return plans
     .filter((p) => planAppliesOn(p, date))
     .map((p) => {
@@ -82,6 +85,7 @@ export async function machineTasks(machineId: number, date: string, lang: string
           text: stepText(s, lang),
           onlyStrictDays: s.onlyStrictDays,
         })),
+        notRequired: done ? null : notRequired,
         done: done
           ? {
               recordId: done.id,

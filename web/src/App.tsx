@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { LangSwitcher, Loading, useAuth } from './components';
 import { LoginPage, RegisterPage } from './pages/Auth';
 import { HomePage, MachinePage, MyRecordsPage, ProfilePage, RecordPage, ScanPage } from './pages/Worker';
+import { CalendarPage } from './calendar';
 import { AdminLayout, DashboardPage, IncidentsPage, MachineAdminPage, MachinesAdminPage, MaintenancePage, ReportsPage, UsersPage } from './pages/Admin';
 
 function RequireAuth({ admin = false }: { admin?: boolean }) {
@@ -75,6 +76,7 @@ export default function App() {
               <Route path="maintenance" element={<MaintenancePage />} />
               <Route path="users" element={<UsersPage />} />
               <Route path="reports" element={<ReportsPage />} />
+              <Route path="calendar" element={<CalendarPage />} />
             </Route>
           </Route>
         </Route>

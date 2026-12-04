@@ -48,6 +48,7 @@ model Machine {
   sensorName   String?
   temperatures TemperatureReading[]
   tempImports  TemperatureImport[]
+  idlePeriods  MachineIdle[]
 }
 
 // Formen (z. B. Eisformen) einer Maschine/Station: Typ, Fassungsvermögen, Anzahl, Regalplatz (Aufkleber)
@@ -187,4 +188,28 @@ model TemperatureImport {
   added     Int      @default(0)
   skipped   Int      @default(0)
   createdAt DateTime @default(now())
+}
+
+// Betriebskalender: Tage ohne Produktion (NO_PRODUCTION) oder Produktion trotz Feiertag (WORKDAY)
+model CalendarDay {
+  id          Int      @id @default(autoincrement())
+  date        String   @unique // YYYY-MM-DD (Ortsdatum)
+  kind        String   // NO_PRODUCTION | WORKDAY
+  reason      String?
+  createdById Int?
+  createdAt   DateTime @default(now())
+}
+
+// Anlage nicht in Benutzung → Reinigung entfällt (from/to inklusive, to = null: bis auf Weiteres)
+model MachineIdle {
+  id          Int      @id @default(autoincrement())
+  machineId   Int
+  machine     Machine  @relation(fields: [machineId], references: [id], onDelete: Cascade)
+  from        String
+  to          String?
+  reason      String?
+  createdById Int?
+  createdAt   DateTime @default(now())
+
+  @@index([machineId, from])
 }

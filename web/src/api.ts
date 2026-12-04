@@ -77,6 +77,7 @@ export interface Task {
   strict: boolean;
   steps: { id: number; text: string; onlyStrictDays: boolean }[];
   done: null | { recordId: number; by: string; time: string; status: string };
+  notRequired?: null | { kind: 'HOLIDAY' | 'NO_PRODUCTION' | 'IDLE'; reason: string | null };
 }
 
 export interface Machine {

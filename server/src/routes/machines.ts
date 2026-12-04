@@ -5,6 +5,7 @@ import { requireAdmin, requireAuth } from '../auth.js';
 import { audit, config, prisma, todayStr } from '../lib.js';
 import { machineTasks, newQrToken, saveUploadedImage } from '../services.js';
 import { qrLabelPdf } from '../pdf/reports.js';
+import { loadSkipper } from '../calendar.js';
 
 const machineSchema = z.object({
   number: z.coerce.number().int().min(1),
@@ -56,6 +57,7 @@ export default async function machineRoutes(app: FastifyInstance) {
     });
     return {
       date,
+      day: (await loadSkipper(date, date)).dayInfo(date),
       machines: await Promise.all(
         machines.map(async (m) => ({
           ...m,

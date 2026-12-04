@@ -1,4 +1,5 @@
 import { TemperaturePanel } from '../temperature';
+import { IdleEditor, skipText } from '../calendar';
 import { useEffect, useState } from 'react';
 import { Link, NavLink, Outlet, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -17,6 +18,7 @@ export function AdminLayout() {
           📊 {t('dashboard')}
         </NavLink>
         <NavLink to="/admin/machines">🏭 {t('machines')}</NavLink>
+        <NavLink to="/admin/calendar">📅 {t('calendar')}</NavLink>
         <NavLink to="/admin/incidents">⚠ {t('incidents')}</NavLink>
         <NavLink to="/admin/maintenance">🔧 {t('maintenance')}</NavLink>
         <NavLink to="/admin/reports">📄 {t('reports')}</NavLink>
@@ -41,7 +43,7 @@ export function DashboardPage() {
   const { t, i18n } = useTranslation();
   const { data } = useLoad<Dashboard>('/dashboard', [i18n.language]);
   if (!data) return <Loading />;
-  const tasks = data.today.flatMap((m) => m.tasks);
+  const tasks = data.today.flatMap((m) => m.tasks).filter((x) => x.done || !x.notRequired);
   const done = tasks.filter((x) => x.done).length;
   const pct = data.week.scheduled ? Math.round((data.week.done / data.week.scheduled) * 100) : 100;
 
@@ -76,7 +78,7 @@ export function DashboardPage() {
       <h2 className="mt">{t('today')}</h2>
       <div className="grid">
         {data.today.map((m) => (
-          <Link key={m.id} to={`/machine/${m.id}`} className={`card machine-card ${m.tasks.length && m.tasks.every((x) => x.done) ? 'accent' : m.tasks.length ? 'warn' : ''}`}>
+          <Link key={m.id} to={`/machine/${m.id}`} className={`card machine-card ${m.tasks.length && m.tasks.every((x) => x.done) ? 'accent' : m.tasks.some((x) => !x.done && !x.notRequired) ? 'warn' : ''}`}>
             <span className="num-chip">{m.number}</span>
             <div style={{ flex: 1 }}>
               <strong>{m.name}</strong>
@@ -85,6 +87,8 @@ export function DashboardPage() {
                 <div key={tk.planId} className="small">
                   {tk.done ? (
                     <span className="badge">✓ {t('doneBy', { name: tk.done.by, time: tk.done.time })}</span>
+                  ) : tk.notRequired ? (
+                    <span className="badge grey">⏸️ {skipText(t, tk.notRequired)}</span>
                   ) : (
                     <span className="badge yellow">⏳ {t('pending')}</span>
                   )}{' '}
@@ -380,6 +384,7 @@ export function MachineAdminPage() {
       </div>
 
       <MoldsEditor machineId={m.id} molds={data.molds ?? []} onChange={reload} />
+      <IdleEditor machineId={m.id} />
       <TemperaturePanel machineId={m.id} admin />
 
       <div className="row between mt">
