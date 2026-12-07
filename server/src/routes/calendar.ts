@@ -30,11 +30,15 @@ export default async function calendarRoutes(app: FastifyInstance) {
     };
   });
 
-  app.put('/calendar/days/:date', { preHandler: requireAdmin }, async (req) => {
+  app.put('/calendar/days/:date', { preHandler: requireAdmin }, async (req, reply) => {
     const { date } = z.object({ date: dateStr }).parse(req.params);
     const data = z
       .object({ kind: z.enum(['NO_PRODUCTION', 'WORKDAY']), reason: z.string().trim().max(200).optional().nullable() })
       .parse(req.body);
+    // Rückwirkend „kein Produktionstag“ nur mit Begründung (Audit-Trail)
+    if (data.kind === 'NO_PRODUCTION' && date < todayStr() && (data.reason ?? '').length < 5) {
+      return reply.code(400).send({ error: 'REASON_REQUIRED' });
+    }
     const before = await prisma.calendarDay.findUnique({ where: { date } });
     const day = await prisma.calendarDay.upsert({
       where: { date },
@@ -95,6 +99,7 @@ export default async function calendarRoutes(app: FastifyInstance) {
     const from = isAdmin ? body.from ?? today : today;
     const to = isAdmin ? (body.to === undefined ? today : body.to) : today;
     if (to !== null && to < from) return reply.code(400).send({ error: 'INVALID_RANGE' });
+    if (from < today && (body.reason ?? '').length < 5) return reply.code(400).send({ error: 'REASON_REQUIRED' });
     const overlap = await prisma.machineIdle.findFirst({
       where: { machineId: id, from: { lte: to ?? '9999-12-31' }, OR: [{ to: null }, { to: { gte: from } }] },
     });

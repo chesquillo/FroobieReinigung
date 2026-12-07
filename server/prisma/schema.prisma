@@ -43,6 +43,7 @@ model Machine {
   incidents    Incident[]
   maintenance  MaintenanceLog[]
   molds        MoldType[]
+  tempMonitoring Boolean @default(false) // Temperaturüberwachung (z. B. Tiefkühlzelle Nr. 10)
   tempMin      Float?
   tempMax      Float?
   sensorName   String?

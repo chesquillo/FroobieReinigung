@@ -1,7 +1,7 @@
 import { TemperaturePanel } from '../temperature';
-import { IdleEditor, skipText } from '../calendar';
+import { IdleEditor, MissedTab, skipText } from '../calendar';
 import { useEffect, useState } from 'react';
-import { Link, NavLink, Outlet, useNavigate, useParams } from 'react-router-dom';
+import { Link, NavLink, Outlet, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { api, compressImage, type Incident, type Machine, type MaintenanceLog, type MoldType, type Plan, type Task, type User } from '../api';
 import { Loading, Modal, StatusBadge, useAuth, useErrorText, useLoad, useToast } from '../components';
@@ -177,7 +177,7 @@ export function DashboardPage() {
 }
 
 // ---------- Máquinas ----------
-type MachineForm = Pick<Machine, 'number' | 'name' | 'model' | 'serialNumber' | 'manufacturer' | 'location' | 'status'>;
+type MachineForm = Pick<Machine, 'number' | 'name' | 'model' | 'serialNumber' | 'manufacturer' | 'location' | 'status' | 'tempMonitoring'>;
 
 function MachineFormFields({ value, onChange }: { value: MachineForm; onChange: (v: MachineForm) => void }) {
   const { t } = useTranslation();
@@ -219,6 +219,10 @@ function MachineFormFields({ value, onChange }: { value: MachineForm; onChange: 
         <label className="field">
           <span>{t('location')}</span>
           <input value={value.location ?? ''} onChange={set('location')} />
+        </label>
+        <label className="row" style={{ gap: 8, gridColumn: '1 / -1' }}>
+          <input type="checkbox" style={{ width: 'auto' }} checked={!!value.tempMonitoring} onChange={(e) => onChange({ ...value, tempMonitoring: e.target.checked })} />
+          🌡 {t('tempMonitoringEnabled')}
         </label>
       </div>
     </>
@@ -303,6 +307,9 @@ export function MachineAdminPage() {
   const [error, setError] = useState('');
   const [qrVersion, setQrVersion] = useState(0);
   const [uploading, setUploading] = useState(false);
+  const [params, setParams] = useSearchParams();
+  const tab = params.get('tab') ?? 'data';
+  const setTab = (k: string) => setParams(k === 'data' ? {} : { tab: k }, { replace: true });
 
   useEffect(() => {
     if (data) setForm(data.machine);
@@ -315,8 +322,8 @@ export function MachineAdminPage() {
     e.preventDefault();
     setError('');
     try {
-      const { number, name, model, serialNumber, manufacturer, location, status } = form;
-      await api.patch(`/machines/${m.id}`, { number, name, model, serialNumber, manufacturer, location, status });
+      const { number, name, model, serialNumber, manufacturer, location, status, tempMonitoring } = form;
+      await api.patch(`/machines/${m.id}`, { number, name, model, serialNumber, manufacturer, location, status, tempMonitoring: !!tempMonitoring });
       toast(t('saved'));
       reload();
     } catch (err) {
@@ -348,6 +355,27 @@ export function MachineAdminPage() {
       <Link to="/admin/machines" className="btn ghost small">
         ← {t('machines')}
       </Link>
+      <div className="row mt" style={{ gap: 6 }}>
+        <span className="num-chip">{m.number}</span>
+        <h1 style={{ margin: 0 }}>{m.name}</h1>
+      </div>
+      <nav className="subnav mt">
+        {(
+          [
+            ['data', `🛠 ${t('tabMasterData')}`],
+            ['plans', `🧽 ${t('cleaningPlans')}`],
+            ['missed', `⚠ ${t('missedCleanings')}`],
+            ['idle', `⏸️ ${t('notInUsePeriods')}`],
+            ['molds', `🍦 ${t('molds')}`],
+            ...(m.tempMonitoring ? [['temp', `🌡 ${t('temperatureMonitoring')}`]] : []),
+          ] as [string, string][]
+        ).map(([k, label]) => (
+          <a key={k} href="#" className={tab === k ? 'active' : ''} onClick={(e) => (e.preventDefault(), setTab(k))}>
+            {label}
+          </a>
+        ))}
+      </nav>
+      {tab === 'data' && (
       <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))' }}>
         <form className="card accent" onSubmit={save}>
           <h2>{t('editMachine')}</h2>
@@ -403,10 +431,14 @@ export function MachineAdminPage() {
         </div>
       </div>
 
-      <MoldsEditor machineId={m.id} molds={data.molds ?? []} onChange={reload} />
-      <IdleEditor machineId={m.id} />
-      <TemperaturePanel machineId={m.id} admin />
+      )}
+      {tab === 'molds' && <MoldsEditor machineId={m.id} molds={data.molds ?? []} onChange={reload} />}
+      {tab === 'idle' && <IdleEditor machineId={m.id} />}
+      {tab === 'missed' && <MissedTab machineId={m.id} />}
+      {tab === 'temp' && m.tempMonitoring && <TemperaturePanel machineId={m.id} admin />}
 
+      {tab === 'plans' && (
+      <>
       <div className="row between mt">
         <h2 style={{ margin: 0 }}>{t('cleaningPlans')}</h2>
         <button
@@ -419,6 +451,8 @@ export function MachineAdminPage() {
         </button>
       </div>
       {plans.data?.map((p) => <PlanSummary key={p.id} plan={p} onEdit={() => setEditingPlan(p)} />)}
+      </>
+      )}
       {editingPlan && (
         <PlanEditor
           machineId={m.id}

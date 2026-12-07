@@ -137,7 +137,9 @@ describe('Betriebskalender', () => {
   });
 
   it('Produktion trotz Feiertag hebt den Feiertag auf', async () => {
-    await app.inject({ method: 'PUT', url: '/api/calendar/days/2026-11-12', headers: { cookie: admin }, payload: { kind: 'NO_PRODUCTION' } });
+    const noReason = await app.inject({ method: 'PUT', url: '/api/calendar/days/2026-11-12', headers: { cookie: admin }, payload: { kind: 'NO_PRODUCTION' } });
+    expect(noReason.statusCode).toBe(400);
+    await app.inject({ method: 'PUT', url: '/api/calendar/days/2026-11-12', headers: { cookie: admin }, payload: { kind: 'NO_PRODUCTION', reason: 'Inventur rückwirkend' } });
     expect(await missedDates()).toEqual(['2026-11-07', '2026-11-08', '2026-11-11']);
     await app.inject({ method: 'PUT', url: '/api/calendar/days/2026-11-12', headers: { cookie: admin }, payload: { kind: 'WORKDAY' } });
     expect(await missedDates()).toEqual(['2026-11-07', '2026-11-08', '2026-11-11', '2026-11-12']);

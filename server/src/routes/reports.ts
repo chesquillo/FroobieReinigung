@@ -68,6 +68,15 @@ function csvCell(v: unknown) {
 }
 
 export default async function reportRoutes(app: FastifyInstance) {
+  // Versäumte Reinigungen einer Maschine (für Nachtrag / „kein Produktionstag“ / „nicht benutzt“)
+  app.get('/machines/:id/missed', { preHandler: requireAdmin }, async (req) => {
+    const { id } = z.object({ id: z.coerce.number().int() }).parse(req.params);
+    const { days } = z.object({ days: z.coerce.number().int().min(1).max(400).default(90) }).parse(req.query);
+    const today = todayStr();
+    const c = await compliance(addDays(today, -days), today, id, req.currentUser!.language);
+    return { today, days, missed: c.missed };
+  });
+
   app.get('/dashboard', { preHandler: requireAdmin }, async (req) => {
     const realToday = todayStr();
     const qd = z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() }).parse(req.query).date;

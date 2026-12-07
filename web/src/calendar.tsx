@@ -337,3 +337,87 @@ export function CalendarPage() {
     </>
   );
 }
+
+/** Verwaltung: versäumte Reinigungen einer Maschine – direkt nachtragen, „nicht benutzt“ oder „kein Produktionstag“ */
+export function MissedTab({ machineId, onChange }: { machineId: number; onChange?: () => void }) {
+  const { t, i18n } = useTranslation();
+  const toast = useToast();
+  const errText = useErrorText();
+  const [days, setDays] = useState(90);
+  const { data, reload } = useLoad<{ today: string; missed: { date: string; plan: string; strict: boolean }[] }>(
+    `/machines/${machineId}/missed?days=${days}`,
+  );
+  const [error, setError] = useState('');
+  if (!data) return <Loading />;
+  const byDate = new Map<string, { plan: string; strict: boolean }[]>();
+  for (const m of data.missed) byDate.set(m.date, [...(byDate.get(m.date) ?? []), m]);
+
+  const done = () => {
+    toast(t('saved'));
+    reload();
+    onChange?.();
+  };
+  const notUsed = async (date: string) => {
+    const reason = window.prompt(t('reasonPromptRequired'));
+    if (reason === null) return;
+    setError('');
+    try {
+      await api.post(`/machines/${machineId}/idle`, { from: date, to: date, reason: reason.trim() });
+      done();
+    } catch (err) {
+      setError(errText(err));
+    }
+  };
+  const noProduction = async (date: string) => {
+    if (!window.confirm(t('noProductionAllMachines'))) return;
+    const reason = window.prompt(t('reasonPromptRequired'));
+    if (reason === null) return;
+    setError('');
+    try {
+      await api.put(`/calendar/days/${date}`, { kind: 'NO_PRODUCTION', reason: reason.trim() });
+      done();
+    } catch (err) {
+      setError(errText(err));
+    }
+  };
+
+  return (
+    <div className="card">
+      <div className="row between">
+        <h2 style={{ margin: 0 }}>{t('missedCleanings')}</h2>
+        <select value={days} onChange={(e) => setDays(Number(e.target.value))} style={{ width: 'auto' }}>
+          {[30, 90, 180, 365].map((d) => (
+            <option key={d} value={d}>
+              {t('lastNDays', { n: d })}
+            </option>
+          ))}
+        </select>
+      </div>
+      <p className="small muted">{t('missedTabHint')}</p>
+      {error && <div className="alert error">{error}</div>}
+      {byDate.size === 0 ? (
+        <div className="alert ok">✓ {t('noMissedCleanings')}</div>
+      ) : (
+        [...byDate.entries()].map(([date, items]) => (
+          <div key={date} className="card danger" style={{ marginBottom: 10 }}>
+            <strong style={{ textTransform: 'capitalize' }}>{formatDate(date, i18n.language)}</strong>
+            <div className="small muted">
+              {items.map((i) => i.plan + (i.strict ? ' ⭐' : '')).join(' · ')}
+            </div>
+            <div className="row mt" style={{ gap: 6 }}>
+              <a className="btn small" href={`/machine/${machineId}?date=${date}`}>
+                ✍ {t('signLaterShort')}
+              </a>
+              <button className="btn secondary small" onClick={() => notUsed(date)}>
+                ⏸️ {t('machineNotUsedThatDay')}
+              </button>
+              <button className="btn ghost small" onClick={() => noProduction(date)}>
+                📅 {t('skip_NO_PRODUCTION')}
+              </button>
+            </div>
+          </div>
+        ))
+      )}
+    </div>
+  );
+}

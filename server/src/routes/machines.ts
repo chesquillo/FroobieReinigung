@@ -16,7 +16,10 @@ const machineSchema = z.object({
   manufacturer: z.string().trim().max(100).optional().nullable(),
   location: z.string().trim().max(100).optional().nullable(),
   status: z.enum(['OK', 'MAINTENANCE', 'OUT_OF_SERVICE']).default('OK'),
+  tempMonitoring: z.boolean().optional(),
 });
+// Für PATCH: ohne Standardwerte, sonst würde z. B. der Status bei Teil-Updates auf „OK“ zurückgesetzt
+const machinePatchSchema = machineSchema.extend({ status: z.enum(['OK', 'MAINTENANCE', 'OUT_OF_SERVICE']) }).partial();
 
 const daysCsv = z
   .array(z.number().int().min(1).max(7))
@@ -137,7 +140,7 @@ export default async function machineRoutes(app: FastifyInstance) {
 
   app.patch('/machines/:id', { preHandler: requireAdmin }, async (req, reply) => {
     const { id } = idParam.parse(req.params);
-    const data = machineSchema.partial().parse(req.body);
+    const data = machinePatchSchema.parse(req.body);
     if (data.number !== undefined) {
       const other = await prisma.machine.findUnique({ where: { number: data.number } });
       if (other && other.id !== id) return reply.code(409).send({ error: 'NUMBER_TAKEN' });

@@ -90,6 +90,7 @@ export interface Machine {
   location: string | null;
   photoUrl: string | null;
   status: 'OK' | 'MAINTENANCE' | 'OUT_OF_SERVICE';
+  tempMonitoring?: boolean;
   qrToken?: string;
   qrUrl?: string;
   tasks?: Task[];

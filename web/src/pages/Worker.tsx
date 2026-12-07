@@ -276,7 +276,7 @@ export function MachinePage() {
       )}
 
       <MoldList molds={data.molds ?? []} />
-      <TemperaturePanel machineId={data.machine.id} />
+      {m.tempMonitoring && <TemperaturePanel machineId={data.machine.id} />}
 
       {data.openIncidents.length > 0 && (
         <>

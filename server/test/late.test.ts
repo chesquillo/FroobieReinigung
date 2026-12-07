@@ -122,4 +122,33 @@ describe('Vergangene Tage und Nachtrag', () => {
     expect(pdf.statusCode).toBe(200);
     expect(pdf.headers['content-type']).toContain('application/pdf');
   });
+
+  it('Liste versäumter Reinigungen einer Maschine (nur Verwaltung)', async () => {
+    expect((await app.inject({ method: 'GET', url: `/api/machines/${machineId}/missed`, headers: { cookie: worker } })).statusCode).toBe(403);
+    const res = await app.inject({ method: 'GET', url: `/api/machines/${machineId}/missed?days=30`, headers: { cookie: admin } });
+    const dates = res.json().missed.map((m: { date: string }) => m.date);
+    expect(dates).toContain('2026-11-11');
+    expect(dates).not.toContain('2026-11-10'); // nachgetragen
+    expect(dates).not.toContain('2026-11-02'); // von der Verwaltung nachgetragen
+    expect(dates).not.toContain('2026-11-13'); // heute noch offen
+    // rückwirkend „nicht benutzt“ nur mit Begründung
+    const noReason = await app.inject({ method: 'POST', url: `/api/machines/${machineId}/idle`, headers: { cookie: admin }, payload: { from: '2026-11-11', to: '2026-11-11' } });
+    expect(noReason.statusCode).toBe(400);
+    const ok = await app.inject({
+      method: 'POST',
+      url: `/api/machines/${machineId}/idle`,
+      headers: { cookie: admin },
+      payload: { from: '2026-11-11', to: '2026-11-11', reason: 'Linie stand still' },
+    });
+    expect(ok.statusCode).toBe(200);
+    const after = (await app.inject({ method: 'GET', url: `/api/machines/${machineId}/missed?days=30`, headers: { cookie: admin } })).json();
+    expect(after.missed.map((m: { date: string }) => m.date)).not.toContain('2026-11-11');
+  });
+
+  it('Temperaturüberwachung ist pro Maschine schaltbar', async () => {
+    await app.inject({ method: 'PATCH', url: `/api/machines/${machineId}`, headers: { cookie: admin }, payload: { status: 'MAINTENANCE' } });
+    const res = await app.inject({ method: 'PATCH', url: `/api/machines/${machineId}`, headers: { cookie: admin }, payload: { tempMonitoring: true } });
+    expect(res.json().tempMonitoring).toBe(true);
+    expect(res.json().status).toBe('MAINTENANCE'); // Teil-Update setzt den Status nicht zurück
+  });
 });
