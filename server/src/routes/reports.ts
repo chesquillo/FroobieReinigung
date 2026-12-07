@@ -69,7 +69,9 @@ function csvCell(v: unknown) {
 
 export default async function reportRoutes(app: FastifyInstance) {
   app.get('/dashboard', { preHandler: requireAdmin }, async (req) => {
-    const date = todayStr();
+    const realToday = todayStr();
+    const qd = z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() }).parse(req.query).date;
+    const date = qd && qd < realToday ? qd : realToday;
     const machines = await prisma.machine.findMany({ orderBy: { number: 'asc' } });
     const today = await Promise.all(
       machines.map(async (m) => ({
@@ -81,7 +83,7 @@ export default async function reportRoutes(app: FastifyInstance) {
         tasks: await machineTasks(m.id, date, req.currentUser!.language),
       })),
     );
-    const week = await compliance(addDays(date, -6), date, undefined, req.currentUser!.language);
+    const week = await compliance(addDays(realToday, -6), realToday, undefined, req.currentUser!.language);
     const [openIncidents, workers, recent] = await Promise.all([
       prisma.incident.count({ where: { resolved: false } }),
       prisma.user.count({ where: { active: true, role: 'WORKER' } }),
@@ -95,6 +97,7 @@ export default async function reportRoutes(app: FastifyInstance) {
     const done = week.perMachine.reduce((a, m) => a + m.done, 0);
     return {
       date,
+      realToday,
       today,
       openIncidents,
       workers,
@@ -146,7 +149,7 @@ export default async function reportRoutes(app: FastifyInstance) {
         s.step ? (lang === 'en' ? s.step.textEn : lang === 'es' ? s.step.textEs : s.step.textDe) : s.text;
 
       if (type === 'cleaning.csv') {
-        const head = ['date', 'time', 'machine_no', 'machine', 'worker', 'plan', 'deep_cleaning', 'status', 'steps_ok', 'steps_total', 'incidents', 'comment'];
+        const head = ['date', 'time', 'machine_no', 'machine', 'worker', 'plan', 'deep_cleaning', 'status', 'steps_ok', 'steps_total', 'incidents', 'comment', 'late_entry', 'signed_at', 'late_reason'];
         const lines = rows.map((r) =>
           [
             r.date,
@@ -161,6 +164,9 @@ export default async function reportRoutes(app: FastifyInstance) {
             r.steps.length,
             r.incidents.length,
             r.comment ?? '',
+            r.lateEntry ? 'yes' : 'no',
+            `${dateInTz(r.completedAt)} ${timeInTz(r.completedAt)}`,
+            r.lateReason ?? '',
           ]
             .map(csvCell)
             .join(';'),
@@ -182,6 +188,8 @@ export default async function reportRoutes(app: FastifyInstance) {
           status: r.status,
           comment: r.comment,
           signature: r.signature,
+          lateEntry: r.lateEntry,
+          lateReason: r.lateReason,
           steps: r.steps.map((s) => ({ text: stepTxt(s), checked: s.checked })),
           incidents: r.incidents,
         })),

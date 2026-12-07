@@ -105,6 +105,8 @@ model CleaningRecord {
   signature   String       // data URL PNG
   comment     String?
   status      String       @default("OK") // OK | WITH_ISSUES
+  lateEntry   Boolean      @default(false) // nachträglich dokumentiert (completedAt = Zeitpunkt der Unterschrift)
+  lateReason  String?
   steps       RecordStep[]
   incidents   Incident[]
 

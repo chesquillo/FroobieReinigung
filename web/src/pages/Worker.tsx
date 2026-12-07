@@ -1,7 +1,7 @@
 import { TemperaturePanel } from '../temperature';
 import { DayBanner, IdleToday, skipText, type Skip } from '../calendar';
 import { useEffect, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { api, type Incident, type Machine, type MaintenanceLog, type MoldType, type Task, type User } from '../api';
 import { IncidentForm, Loading, Modal, MoldList, SignaturePad, StatusBadge, useAuth, useErrorText, useLoad, useToast } from '../components';
@@ -110,18 +110,23 @@ export function ScanPage() {
 interface MachineDetail {
   machine: Machine;
   date: string;
+  today: string;
+  lateEntryMaxDays: number | null;
   tasks: Task[];
   molds: MoldType[];
   openIncidents: Incident[];
   maintenance: MaintenanceLog[];
-  recentRecords: { id: number; date: string; completedAt: string; status: string; wasStrict: boolean; user: string }[];
+  recentRecords: { id: number; date: string; completedAt: string; status: string; wasStrict: boolean; user: string; lateEntry?: boolean }[];
 }
 
 export function MachinePage() {
   const { id } = useParams();
   const { t, i18n } = useTranslation();
   const { user } = useAuth();
-  const { data, error, reload } = useLoad<MachineDetail>(`/machines/${id}`, [i18n.language]);
+  // ?date=YYYY-MM-DD: vergangenen Tag ansehen / nachtragen
+  const [params, setParams] = useSearchParams();
+  const qDate = params.get('date');
+  const { data, error, reload } = useLoad<MachineDetail>(`/machines/${id}${qDate ? `?date=${qDate}` : ''}`, [i18n.language]);
   // Nur die Plan-ID merken: so kommen die Schritte nach einem Sprachwechsel neu vom Server
   const [activePlanId, setActivePlanId] = useState<number | null>(null);
 
@@ -130,11 +135,22 @@ export function MachinePage() {
   const m = data.machine;
 
   const active = activePlanId != null ? data.tasks.find((tk) => tk.planId === activePlanId) ?? null : null;
+  const isPast = data.date < data.today;
+  const setDate = (d: string) => setParams(d && d < data.today ? { date: d } : {}, { replace: true });
+  const shiftDay = (n: number) => {
+    const d = new Date(data.date + 'T12:00:00Z');
+    d.setUTCDate(d.getUTCDate() + n);
+    setDate(d.toISOString().slice(0, 10));
+  };
+  const daysBack = Math.round((Date.parse(data.today) - Date.parse(data.date)) / 86400000);
+  const canLate = !isPast || data.lateEntryMaxDays === null || daysBack <= data.lateEntryMaxDays;
+
   if (active) {
     return (
       <CleaningFlow
         machine={m}
         task={active}
+        lateDate={isPast ? data.date : null}
         onCancel={() => setActivePlanId(null)}
         onDone={() => {
           setActivePlanId(null);
@@ -191,9 +207,21 @@ export function MachinePage() {
         )}
       </div>
 
-      <h2>
-        {t('today')} · <span style={{ textTransform: 'capitalize' }}>{formatDate(data.date, i18n.language)}</span>
-      </h2>
+      <div className="row between" style={{ marginTop: 18 }}>
+        <h2 style={{ margin: 0 }}>
+          {isPast ? t('pastDay') : t('today')} · <span style={{ textTransform: 'capitalize' }}>{formatDate(data.date, i18n.language)}</span>
+        </h2>
+      </div>
+      <div className="row" style={{ gap: 6, margin: '8px 0 12px' }}>
+        <button className="btn ghost small" onClick={() => shiftDay(-1)} aria-label="‹">‹</button>
+        <input type="date" value={data.date} max={data.today} onChange={(e) => setDate(e.target.value)} style={{ width: 'auto' }} />
+        <button className="btn ghost small" onClick={() => shiftDay(1)} disabled={!isPast} aria-label="›">›</button>
+        {isPast && (
+          <button className="btn secondary small" onClick={() => setDate('')}>
+            {t('backToToday')}
+          </button>
+        )}
+      </div>
       {data.tasks.length === 0 && <div className="card muted">{t('notScheduledToday')}</div>}
       {data.tasks.map((tk) => (
         <div key={tk.planId} className={`card ${tk.done ? 'accent' : tk.notRequired ? '' : 'warn'}`}>
@@ -204,11 +232,31 @@ export function MachinePage() {
           <p className="muted small">{t('stepsDone', { done: tk.done ? tk.steps.length : 0, total: tk.steps.length })}</p>
           {tk.done ? (
             <div className="row between">
-              <span className="badge">✓ {t('doneBy', { name: tk.done.by, time: tk.done.time })}</span>
-              <Link to={`/record/${tk.done.recordId}`} className="small">
-                →
-              </Link>
+              <span>
+                <span className="badge">✓ {tk.done.lateEntry ? tk.done.by : t('doneBy', { name: tk.done.by, time: tk.done.time })}</span>{' '}
+                {tk.done.lateEntry && (
+                  <span className="badge yellow">
+                    ✍ {t('lateEntry')} {tk.done.signedAt ? formatDateTime(tk.done.signedAt, i18n.language) : ''}
+                  </span>
+                )}
+              </span>
+              {(user?.role === 'ADMIN' || tk.done.userId === user?.id) && (
+                <Link to={`/record/${tk.done.recordId}`} className="small">
+                  →
+                </Link>
+              )}
             </div>
+          ) : isPast && !tk.notRequired ? (
+            <>
+              <span className="badge red">✕ {t('notDone')}</span>
+              {canLate ? (
+                <button className="btn secondary block mt" onClick={() => setActivePlanId(tk.planId)}>
+                  ✍ {t('signLater')}
+                </button>
+              ) : (
+                <p className="small muted">{t('lateTooOld', { days: data.lateEntryMaxDays })}</p>
+              )}
+            </>
           ) : tk.notRequired ? (
             <div className="row between">
               <span className="badge grey">⏸️ {skipText(t, tk.notRequired)} – {t('noCleaningRequired')}</span>
@@ -223,7 +271,7 @@ export function MachinePage() {
           )}
         </div>
       ))}
-      {data.tasks.length > 0 && (
+      {data.tasks.length > 0 && !isPast && (
         <IdleToday machineId={m.id} hasPending={data.tasks.some((tk) => !tk.done && !tk.notRequired)} onChange={reload} />
       )}
 
@@ -259,10 +307,10 @@ export function MachinePage() {
             <tbody>
               {data.recentRecords.map((r) => (
                 <tr key={r.id}>
-                  <td>{formatDateTime(r.completedAt, i18n.language)}</td>
+                  <td>{r.lateEntry ? formatDate(r.date, i18n.language) : formatDateTime(r.completedAt, i18n.language)}</td>
                   <td>{r.user}</td>
                   <td>
-                    <StatusBadge status={r.status} /> {r.wasStrict && '⭐'}
+                    <StatusBadge status={r.status} /> {r.wasStrict && '⭐'} {r.lateEntry && <span className="badge yellow">✍ {t('lateEntry')}</span>}
                   </td>
                 </tr>
               ))}
@@ -295,7 +343,19 @@ export function MachinePage() {
   );
 }
 
-function CleaningFlow({ machine, task, onCancel, onDone }: { machine: Machine; task: Task; onCancel: () => void; onDone: () => void }) {
+function CleaningFlow({
+  machine,
+  task,
+  lateDate,
+  onCancel,
+  onDone,
+}: {
+  machine: Machine;
+  task: Task;
+  lateDate: string | null;
+  onCancel: () => void;
+  onDone: () => void;
+}) {
   const { t } = useTranslation();
   const toast = useToast();
   const errText = useErrorText();
@@ -307,6 +367,8 @@ function CleaningFlow({ machine, task, onCancel, onDone }: { machine: Machine; t
   const [signature, setSignature] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [lateReason, setLateReason] = useState('');
+  const { i18n } = useTranslation();
 
   const doneCount = task.steps.filter((s) => checked[s.id]).length;
   const allChecked = doneCount === task.steps.length;
@@ -314,6 +376,7 @@ function CleaningFlow({ machine, task, onCancel, onDone }: { machine: Machine; t
   const submit = async () => {
     setError('');
     if (!allChecked && !comment.trim() && incidents.length === 0) return setError(t('needCommentForUnchecked'));
+    if (lateDate && lateReason.trim().length < 5) return setError(t('errors.LATE_REASON_REQUIRED'));
     if (!signature) return setError(t('errors.SIGNATURE_REQUIRED'));
     setBusy(true);
     try {
@@ -325,6 +388,7 @@ function CleaningFlow({ machine, task, onCancel, onDone }: { machine: Machine; t
         comment,
         signature,
         incidentIds: incidents.map((i) => i.id),
+        ...(lateDate ? { date: lateDate, lateReason: lateReason.trim() } : {}),
       });
       toast('✅ ' + t('cleaningSaved'));
       onDone();
@@ -344,6 +408,11 @@ function CleaningFlow({ machine, task, onCancel, onDone }: { machine: Machine; t
         <span className="num-chip">{machine.number}</span>
         <h1 style={{ margin: 0 }}>{machine.name}</h1>
       </div>
+      {lateDate && (
+        <div className="alert error">
+          ✍ {t('lateEntryBanner', { date: formatDate(lateDate, i18n.language) })}
+        </div>
+      )}
       {task.strict && <div className="alert info">⭐ {t('strictInfo')}</div>}
 
       <div className="row between">
@@ -394,6 +463,13 @@ function CleaningFlow({ machine, task, onCancel, onDone }: { machine: Machine; t
         <span>{t('comment')}</span>
         <textarea placeholder={t('commentPlaceholder')} value={comment} onChange={(e) => setComment(e.target.value)} />
       </label>
+
+      {lateDate && (
+        <label className="field">
+          <span>{t('lateReasonLabel')} *</span>
+          <textarea value={lateReason} onChange={(e) => setLateReason(e.target.value)} placeholder={t('lateReasonPlaceholder')} />
+        </label>
+      )}
 
       <h2>✍ {t('signature')}</h2>
       <SignaturePad onChange={setSignature} />
@@ -470,6 +546,8 @@ interface RecordDetail {
   plan: { name: string } | null;
   steps: { id: number; text: string; checked: boolean }[];
   incidents: Incident[];
+  lateEntry?: boolean;
+  lateReason?: string | null;
 }
 
 export function RecordPage() {
@@ -512,8 +590,17 @@ export function RecordPage() {
           </div>
           <StatusBadge status={data.status} />
         </div>
+        {data.lateEntry && (
+          <div className="alert error mt small">
+            ✍ {t('lateEntry')}: {t('lateEntryInfo', { signed: formatDateTime(data.completedAt, i18n.language) })}
+            <br />
+            {t('lateReasonLabel')}: {data.lateReason}
+          </div>
+        )}
         <dl className="specs mt">
-          <dt>{t('date')}</dt>
+          <dt>{t('cleaningDay')}</dt>
+          <dd style={{ textTransform: 'capitalize' }}>{formatDate(data.date, i18n.language)}</dd>
+          <dt>{t('signedAt')}</dt>
           <dd>{formatDateTime(data.completedAt, i18n.language)}</dd>
           <dt>{t('worker')}</dt>
           <dd>{data.user.fullName}</dd>

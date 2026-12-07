@@ -6,6 +6,7 @@ import { audit, config, prisma, todayStr } from '../lib.js';
 import { machineTasks, newQrToken, saveUploadedImage } from '../services.js';
 import { qrLabelPdf } from '../pdf/reports.js';
 import { loadSkipper } from '../calendar.js';
+import { LATE_ENTRY_MAX_DAYS_WORKER } from './records.js';
 
 const machineSchema = z.object({
   number: z.coerce.number().int().min(1),
@@ -79,9 +80,12 @@ export default async function machineRoutes(app: FastifyInstance) {
 
   app.get('/machines/:id', { preHandler: requireAuth }, async (req, reply) => {
     const { id } = idParam.parse(req.params);
+    const q = z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() }).parse(req.query);
     const m = await prisma.machine.findUnique({ where: { id } });
     if (!m) return reply.code(404).send({ error: 'MACHINE_NOT_FOUND' });
-    const date = todayStr();
+    const today = todayStr();
+    // Vergangene Tage ansehen (wer hat wann unterschrieben, was fehlt) – keine Zukunft
+    const date = q.date && q.date < today ? q.date : today;
     const isAdmin = req.currentUser!.role === 'ADMIN';
     const [tasks, incidents, maintenance, recent, molds] = await Promise.all([
       machineTasks(id, date, req.currentUser!.language),
@@ -102,6 +106,8 @@ export default async function machineRoutes(app: FastifyInstance) {
     return {
       machine: { ...m, qrToken: isAdmin ? m.qrToken : undefined, qrUrl: isAdmin ? qrUrl(m.qrToken) : undefined },
       date,
+      today,
+      lateEntryMaxDays: isAdmin ? null : LATE_ENTRY_MAX_DAYS_WORKER,
       tasks,
       molds,
       openIncidents: incidents,
@@ -112,6 +118,7 @@ export default async function machineRoutes(app: FastifyInstance) {
         completedAt: r.completedAt,
         status: r.status,
         wasStrict: r.wasStrict,
+        lateEntry: r.lateEntry,
         user: r.user.fullName,
       })),
     };

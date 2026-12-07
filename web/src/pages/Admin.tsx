@@ -32,6 +32,7 @@ export function AdminLayout() {
 // ---------- Dashboard ----------
 interface Dashboard {
   date: string;
+  realToday: string;
   today: { id: number; number: number; name: string; status: string; photoUrl: string | null; tasks: Task[] }[];
   openIncidents: number;
   workers: number;
@@ -41,8 +42,10 @@ interface Dashboard {
 
 export function DashboardPage() {
   const { t, i18n } = useTranslation();
-  const { data } = useLoad<Dashboard>('/dashboard', [i18n.language]);
+  const [day, setDay] = useState('');
+  const { data } = useLoad<Dashboard>(`/dashboard${day ? `?date=${day}` : ''}`, [i18n.language]);
   if (!data) return <Loading />;
+  const isPast = data.date < data.realToday;
   const tasks = data.today.flatMap((m) => m.tasks).filter((x) => x.done || !x.notRequired);
   const done = tasks.filter((x) => x.done).length;
   const pct = data.week.scheduled ? Math.round((data.week.done / data.week.scheduled) * 100) : 100;
@@ -57,7 +60,7 @@ export function DashboardPage() {
           <div className="value">
             {done}/{tasks.length}
           </div>
-          <div className="label">{t('todayProgress')}</div>
+          <div className="label">{isPast ? t('done') : t('todayProgress')}</div>
         </div>
         <div className="card stat">
           <div className="value">{pct}%</div>
@@ -75,10 +78,22 @@ export function DashboardPage() {
         </div>
       </div>
 
-      <h2 className="mt">{t('today')}</h2>
-      <div className="grid">
+      <div className="row between mt">
+        <h2 style={{ margin: 0 }}>
+          {isPast ? t('pastDay') : t('today')} · <span style={{ textTransform: 'capitalize' }}>{formatDate(data.date, i18n.language)}</span>
+        </h2>
+        <div className="row" style={{ gap: 6 }}>
+          <input type="date" value={data.date} max={data.realToday} onChange={(e) => setDay(e.target.value < data.realToday ? e.target.value : '')} style={{ width: 'auto' }} />
+          {isPast && (
+            <button className="btn secondary small" onClick={() => setDay('')}>
+              {t('backToToday')}
+            </button>
+          )}
+        </div>
+      </div>
+      <div className="grid mt">
         {data.today.map((m) => (
-          <Link key={m.id} to={`/machine/${m.id}`} className={`card machine-card ${m.tasks.length && m.tasks.every((x) => x.done) ? 'accent' : m.tasks.some((x) => !x.done && !x.notRequired) ? 'warn' : ''}`}>
+          <Link key={m.id} to={`/machine/${m.id}${isPast ? `?date=${data.date}` : ''}`} className={`card machine-card ${m.tasks.length && m.tasks.every((x) => x.done) ? 'accent' : m.tasks.some((x) => !x.done && !x.notRequired) ? 'warn' : ''}`}>
             <span className="num-chip">{m.number}</span>
             <div style={{ flex: 1 }}>
               <strong>{m.name}</strong>
@@ -86,9 +101,14 @@ export function DashboardPage() {
               {m.tasks.map((tk) => (
                 <div key={tk.planId} className="small">
                   {tk.done ? (
-                    <span className="badge">✓ {t('doneBy', { name: tk.done.by, time: tk.done.time })}</span>
+                    <>
+                      <span className="badge">✓ {tk.done.lateEntry ? tk.done.by : t('doneBy', { name: tk.done.by, time: tk.done.time })}</span>
+                      {tk.done.lateEntry && <span className="badge yellow">✍ {t('lateEntry')}</span>}
+                    </>
                   ) : tk.notRequired ? (
                     <span className="badge grey">⏸️ {skipText(t, tk.notRequired)}</span>
+                  ) : isPast ? (
+                    <span className="badge red">✕ {t('notDone')}</span>
                   ) : (
                     <span className="badge yellow">⏳ {t('pending')}</span>
                   )}{' '}

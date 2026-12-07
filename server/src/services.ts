@@ -89,9 +89,12 @@ export async function machineTasks(machineId: number, date: string, lang: string
         done: done
           ? {
               recordId: done.id,
+              userId: done.userId,
               by: done.user.fullName,
               time: timeInTz(done.completedAt),
               status: done.status,
+              lateEntry: done.lateEntry,
+              signedAt: done.completedAt,
             }
           : null,
       };

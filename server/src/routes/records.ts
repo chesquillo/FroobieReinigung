@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { requireAdmin, requireAuth } from '../auth.js';
-import { localName, prisma, stepText, todayStr } from '../lib.js';
+import { addDays, audit, dateInTz, localName, prisma, stepText, todayStr } from '../lib.js';
 import { isStrictOn, planAppliesOn, stepsFor } from '../services.js';
 
 const createSchema = z.object({
@@ -15,7 +15,13 @@ const createSchema = z.object({
     .max(400_000, 'SIGNATURE_TOO_LARGE')
     .regex(/^data:image\/png;base64,[A-Za-z0-9+/=]+$/, 'SIGNATURE_REQUIRED'),
   incidentIds: z.array(z.number().int()).default([]),
+  // Nachtrag: Reinigungstag in der Vergangenheit + Pflicht-Begründung
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  lateReason: z.string().trim().max(500).optional().default(''),
 });
+
+/** Mitarbeiter dürfen bis zu so vielen Tagen rückwirkend nachtragen, Verwaltung unbegrenzt */
+export const LATE_ENTRY_MAX_DAYS_WORKER = 7;
 
 const filterSchema = z.object({
   from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
@@ -38,7 +44,16 @@ export default async function recordRoutes(app: FastifyInstance) {
   app.post('/records', { preHandler: requireAuth }, async (req, reply) => {
     const data = createSchema.parse(req.body);
     const me = req.currentUser!;
-    const date = todayStr();
+    const today = todayStr();
+    const date = data.date ?? today;
+    const lateEntry = date !== today;
+    if (date > today) return reply.code(400).send({ error: 'DATE_IN_FUTURE' });
+    if (lateEntry) {
+      if (data.lateReason.length < 5) return reply.code(400).send({ error: 'LATE_REASON_REQUIRED' });
+      if (me.role !== 'ADMIN' && date < addDays(today, -LATE_ENTRY_MAX_DAYS_WORKER)) {
+        return reply.code(403).send({ error: 'LATE_ENTRY_TOO_OLD' });
+      }
+    }
 
     const plan = await prisma.cleaningPlan.findUnique({
       where: { id: data.planId },
@@ -46,6 +61,7 @@ export default async function recordRoutes(app: FastifyInstance) {
     });
     if (!plan || plan.machineId !== data.machineId) return reply.code(404).send({ error: 'PLAN_NOT_FOUND' });
     if (!planAppliesOn(plan, date)) return reply.code(400).send({ error: 'NOT_SCHEDULED_TODAY' });
+    if (lateEntry && date < dateInTz(plan.createdAt)) return reply.code(400).send({ error: 'NOT_SCHEDULED_TODAY' });
 
     const existing = await prisma.cleaningRecord.findFirst({ where: { planId: plan.id, date } });
     if (existing) return reply.code(409).send({ error: 'ALREADY_DONE' });
@@ -76,6 +92,8 @@ export default async function recordRoutes(app: FastifyInstance) {
         signature: data.signature,
         comment: data.comment || null,
         status,
+        lateEntry,
+        lateReason: lateEntry ? data.lateReason : null,
         steps: {
           // El texto se guarda en alemán (idioma de referencia de los informes)
           create: expected.map((s) => ({ stepId: s.id, text: stepText(s, 'de'), checked: !!checkedMap.get(s.id) })),
@@ -88,7 +106,10 @@ export default async function recordRoutes(app: FastifyInstance) {
         data: { recordId: record.id },
       });
     }
-    return { id: record.id, status };
+    if (lateEntry) {
+      await audit(me.id, 'RECORD_LATE_ENTRY', { recordId: record.id, machineId: plan.machineId, planId: plan.id, date, reason: data.lateReason });
+    }
+    return { id: record.id, status, lateEntry };
   });
 
   app.get('/records/mine', { preHandler: requireAuth }, async (req) => {

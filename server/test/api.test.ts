@@ -235,7 +235,9 @@ describe('photos & compliance', () => {
     const res = await app.inject({ method: 'GET', url: '/api/dashboard', headers: { cookie: adminCookie } });
     // La orden se creó "hoy" (fecha real) y FAKE_TODAY es posterior; sólo puede haber días entre ambas fechas
     const created = new Date().toLocaleDateString('en-CA');
-    for (const m of res.json().week.missed) expect(m.date >= created).toBe(true);
+    // Maschinen aus anderen Testdateien (Nº91/Nº92) haben absichtlich rückdatierte Pläne
+    const own = res.json().week.missed.filter((m: { label: string }) => !/^Nº9[12] /.test(m.label));
+    for (const m of own) expect(m.date >= created).toBe(true);
   });
 });
 

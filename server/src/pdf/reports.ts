@@ -177,6 +177,8 @@ export interface CleaningRow {
   status: string;
   comment: string | null;
   signature: string;
+  lateEntry?: boolean;
+  lateReason?: string | null;
   steps: { text: string; checked: boolean }[];
   incidents: { description: string; severity: string }[];
 }
@@ -206,7 +208,7 @@ export async function cleaningReportPdf(rows: CleaningRow[], meta: ReportMeta) {
         `Nº${r.machine.number} ${r.machine.name}`,
         r.user.fullName,
         r.wasStrict ? t('yes') : '—',
-        r.status === 'OK' ? t('ok') : t('withIssues'),
+        (r.status === 'OK' ? t('ok') : t('withIssues')) + (r.lateEntry ? ` · ${t('lateEntry')}` : ''),
       ]),
     );
 
@@ -231,9 +233,17 @@ export async function cleaningReportPdf(rows: CleaningRow[], meta: ReportMeta) {
         bx -= doc.widthOfString(t('strict')) + 16;
         badge(doc, t('strict'), bx, top + 4.5, '#2F6FB0');
       }
+      if (r.lateEntry) {
+        bx -= doc.widthOfString(t('lateEntry')) + 16;
+        badge(doc, t('lateEntry'), bx, top + 4.5, '#B7791F');
+      }
       doc.y = top + 28;
       doc.font('Helvetica').fontSize(9).fillColor(GREY);
       doc.text(`${t('worker')}: ${r.user.fullName}   ·   ${t('plan')}: ${r.planName}`, MARGIN + 6);
+      if (r.lateEntry) {
+        doc.fillColor('#B7791F').text(`${t('lateSignedAt')} ${fmtDateTime(r.completedAt, meta.lang)} · ${t('lateReason')}: ${r.lateReason ?? ''}`, MARGIN + 6);
+        doc.fillColor(GREY);
+      }
       doc.moveDown(0.4).fillColor(DARK);
 
       for (const s of r.steps) {
