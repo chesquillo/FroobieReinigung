@@ -229,6 +229,30 @@ function MachineFormFields({ value, onChange }: { value: MachineForm; onChange: 
   );
 }
 
+function ArchivedMachines() {
+  const { t } = useTranslation();
+  const { data } = useLoad<{ machines: Machine[] }>('/machines-archived');
+  if (!data || data.machines.length === 0) return null;
+  return (
+    <details className="card mt">
+      <summary>
+        🗄 {t('archivedMachines')} ({data.machines.length})
+      </summary>
+      {data.machines.map((m) => (
+        <div key={m.id} className="row between mt">
+          <span>
+            <span className="num-chip">{m.number}</span> {m.name}
+            <span className="small muted"> – {m.archivedReason}</span>
+          </span>
+          <Link className="btn small secondary" to={`/admin/machines/${m.id}`}>
+            {t('restore')} / ⚙
+          </Link>
+        </div>
+      ))}
+    </details>
+  );
+}
+
 export function MachinesAdminPage() {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
@@ -281,6 +305,7 @@ export function MachinesAdminPage() {
           </Link>
         ))}
       </div>
+      <ArchivedMachines />
       {creating && (
         <Modal title={t('newMachine')} onClose={() => setCreating(null)}>
           <form onSubmit={create}>
@@ -359,6 +384,14 @@ export function MachineAdminPage() {
         <span className="num-chip">{m.number}</span>
         <h1 style={{ margin: 0 }}>{m.name}</h1>
       </div>
+      {m.archivedAt && (
+        <div className="alert error mt">
+          🗄 {t('machineArchived')} {m.archivedReason && `– ${m.archivedReason}`}{' '}
+          <button className="btn small" onClick={async () => { await api.post(`/machines/${m.id}/restore`, {}); reload(); }}>
+            ♻ {t('restore')}
+          </button>
+        </div>
+      )}
       <nav className="subnav mt">
         {(
           [
@@ -393,12 +426,17 @@ export function MachineAdminPage() {
               className="btn ghost"
               style={{ color: 'var(--red)' }}
               onClick={async () => {
-                if (!confirm(t('confirmDelete'))) return;
-                await api.del(`/machines/${m.id}`);
-                navigate('/admin/machines');
+                const reason = window.prompt(t('archivePrompt'));
+                if (reason === null) return;
+                try {
+                  await api.del(`/machines/${m.id}`, { reason: reason.trim() });
+                  navigate('/admin/machines');
+                } catch (err) {
+                  setError(errText(err));
+                }
               }}
             >
-              {t('delete')}
+              🗄 {t('archive')}
             </button>
           </div>
         </form>

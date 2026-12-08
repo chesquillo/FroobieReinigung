@@ -40,6 +40,7 @@ async function compliance(from: string, to: string, machineId?: number, lang = '
     for (const p of plans) {
       if (!planAppliesOn(p, d)) continue;
       if (d < dateInTz(p.createdAt)) continue; // la orden aún no existía
+      if (p.machine.archivedAt && d >= dateInTz(p.machine.archivedAt)) continue; // Maschine archiviert
       const isDone = doneSet.has(`${p.id}|${d}`);
       if (d === today && !isDone) continue; // hoy todavía se puede hacer: no cuenta como no realizada
       const label = `Nº${p.machine.number} ${p.machine.name}`;
@@ -81,7 +82,7 @@ export default async function reportRoutes(app: FastifyInstance) {
     const realToday = todayStr();
     const qd = z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() }).parse(req.query).date;
     const date = qd && qd < realToday ? qd : realToday;
-    const machines = await prisma.machine.findMany({ orderBy: { number: 'asc' } });
+    const machines = await prisma.machine.findMany({ where: { archivedAt: null }, orderBy: { number: 'asc' } });
     const today = await Promise.all(
       machines.map(async (m) => ({
         id: m.id,

@@ -53,7 +53,7 @@ export default async function machineRoutes(app: FastifyInstance) {
   app.get('/machines', { preHandler: requireAuth }, async (req) => {
     const date = todayStr();
     const lang = req.currentUser!.language;
-    const machines = await prisma.machine.findMany({ orderBy: { number: 'asc' } });
+    const machines = await prisma.machine.findMany({ where: { archivedAt: null }, orderBy: { number: 'asc' } });
     const openIncidents = await prisma.incident.groupBy({
       by: ['machineId'],
       where: { resolved: false },
@@ -77,7 +77,7 @@ export default async function machineRoutes(app: FastifyInstance) {
   app.get('/machines/by-qr/:token', { preHandler: requireAuth }, async (req, reply) => {
     const { token } = z.object({ token: z.string().max(64) }).parse(req.params);
     const m = await prisma.machine.findUnique({ where: { qrToken: token } });
-    if (!m) return reply.code(404).send({ error: 'MACHINE_NOT_FOUND' });
+    if (!m || m.archivedAt) return reply.code(404).send({ error: 'MACHINE_NOT_FOUND' });
     return { id: m.id };
   });
 
@@ -85,7 +85,7 @@ export default async function machineRoutes(app: FastifyInstance) {
     const { id } = idParam.parse(req.params);
     const q = z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() }).parse(req.query);
     const m = await prisma.machine.findUnique({ where: { id } });
-    if (!m) return reply.code(404).send({ error: 'MACHINE_NOT_FOUND' });
+    if (!m || (m.archivedAt && req.currentUser!.role !== 'ADMIN')) return reply.code(404).send({ error: 'MACHINE_NOT_FOUND' });
     const today = todayStr();
     // Vergangene Tage ansehen (wer hat wann unterschrieben, was fehlt) – keine Zukunft
     const date = q.date && q.date < today ? q.date : today;
@@ -130,9 +130,8 @@ export default async function machineRoutes(app: FastifyInstance) {
   // ---------- Administración ----------
   app.post('/machines', { preHandler: requireAdmin }, async (req, reply) => {
     const data = machineSchema.parse(req.body);
-    if (await prisma.machine.findUnique({ where: { number: data.number } })) {
-      return reply.code(409).send({ error: 'NUMBER_TAKEN' });
-    }
+    const taken = await prisma.machine.findUnique({ where: { number: data.number } });
+    if (taken) return reply.code(409).send({ error: taken.archivedAt ? 'NUMBER_TAKEN_ARCHIVED' : 'NUMBER_TAKEN' });
     const m = await prisma.machine.create({ data: { ...data, qrToken: newQrToken() } });
     await audit(req.currentUser!.id, 'MACHINE_CREATE', { id: m.id, name: m.name });
     return m;
@@ -143,18 +142,35 @@ export default async function machineRoutes(app: FastifyInstance) {
     const data = machinePatchSchema.parse(req.body);
     if (data.number !== undefined) {
       const other = await prisma.machine.findUnique({ where: { number: data.number } });
-      if (other && other.id !== id) return reply.code(409).send({ error: 'NUMBER_TAKEN' });
+      if (other && other.id !== id) return reply.code(409).send({ error: other.archivedAt ? 'NUMBER_TAKEN_ARCHIVED' : 'NUMBER_TAKEN' });
     }
     const m = await prisma.machine.update({ where: { id }, data });
     await audit(req.currentUser!.id, 'MACHINE_UPDATE', { id, ...data });
     return m;
   });
 
-  app.delete('/machines/:id', { preHandler: requireAdmin }, async (req) => {
+  // Maschinen werden nie physisch gelöscht (IFS: Reinigungsnachweise müssen erhalten bleiben),
+  // sondern archiviert. Archivierte Maschinen erscheinen nicht mehr in Listen/Plänen, ihre Nachweise bleiben.
+  app.delete('/machines/:id', { preHandler: requireAdmin }, async (req, reply) => {
     const { id } = idParam.parse(req.params);
-    await prisma.machine.delete({ where: { id } });
-    await audit(req.currentUser!.id, 'MACHINE_DELETE', { id });
-    return { ok: true };
+    const { reason } = z.object({ reason: z.string().trim().max(500).default('') }).parse(req.body ?? {});
+    if (reason.length < 5) return reply.code(400).send({ error: 'REASON_REQUIRED' });
+    const before = await prisma.machine.findUniqueOrThrow({ where: { id } });
+    const m = await prisma.machine.update({ where: { id }, data: { archivedAt: new Date(), archivedReason: reason } });
+    await audit(req.currentUser!.id, 'MACHINE_ARCHIVE', { before, reason });
+    return m;
+  });
+
+  app.get('/machines-archived', { preHandler: requireAdmin }, async () => {
+    const machines = await prisma.machine.findMany({ where: { archivedAt: { not: null } }, orderBy: { number: 'asc' } });
+    return { machines };
+  });
+
+  app.post('/machines/:id/restore', { preHandler: requireAdmin }, async (req) => {
+    const { id } = idParam.parse(req.params);
+    const m = await prisma.machine.update({ where: { id }, data: { archivedAt: null, archivedReason: null } });
+    await audit(req.currentUser!.id, 'MACHINE_RESTORE', { id });
+    return m;
   });
 
   app.post('/machines/:id/photo', { preHandler: requireAdmin }, async (req, reply) => {

@@ -38,6 +38,8 @@ model Machine {
   qrToken      String    @unique
   status       String    @default("OK") // OK | MAINTENANCE | OUT_OF_SERVICE
   createdAt    DateTime  @default(now())
+  archivedAt   DateTime? // Archiviert statt gelöscht: Nachweise bleiben erhalten
+  archivedReason String?
   plans        CleaningPlan[]
   records      CleaningRecord[]
   incidents    Incident[]
