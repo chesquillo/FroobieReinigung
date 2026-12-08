@@ -13,7 +13,7 @@
     "pg:schema": "node scripts/pg-schema.mjs",
     "cloud:build": "npm run pg:schema && prisma generate --schema prisma/postgres.prisma && tsc -p tsconfig.json",
     "cloud:db": "npm run pg:schema && prisma db push --schema prisma/postgres.prisma --skip-generate",
-    "cloud:start": "prisma db push --schema prisma/postgres.prisma --skip-generate && node dist/index.js"
+    "cloud:start": "prisma db push --schema prisma/postgres.prisma --skip-generate && node scripts/enable-rls.mjs && node dist/index.js"
   },
   "dependencies": {
     "@fastify/cookie": "^11.0.2",
