@@ -104,7 +104,8 @@ export default async function temperatureRoutes(app: FastifyInstance) {
 
   app.post('/testo/sync', { preHandler: requireAdmin }, async (req, reply) => {
     try {
-      return { results: await syncTesto(req.currentUser!.id) };
+      const { from } = z.object({ from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() }).parse(req.body ?? {});
+      return { results: await syncTesto(req.currentUser!.id, from ? new Date(`${from}T00:00:00Z`) : undefined) };
     } catch (e) {
       if (e instanceof TestoError) return reply.code(400).send({ error: e.code, detail: e.detail ?? null });
       throw e;

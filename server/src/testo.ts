@@ -159,7 +159,7 @@ export function selectChannel(rows: TestoRow[], sensorName: string | null) {
 let running = false;
 
 /** Neue Messwerte für alle Maschinen mit Temperaturüberwachung abholen */
-export async function syncTesto(userId: number | null) {
+export async function syncTesto(userId: number | null, since?: Date) {
   if (!testoConfigured()) throw new TestoError('TESTO_NOT_CONFIGURED');
   if (running) throw new TestoError('TESTO_SYNC_RUNNING');
   running = true;
@@ -169,7 +169,9 @@ export async function syncTesto(userId: number | null) {
     for (const m of machines) {
       const last = await prisma.temperatureReading.findFirst({ where: { machineId: m.id }, orderBy: { measuredAt: 'desc' } });
       const now = new Date();
-      let from = last ? new Date(last.measuredAt.getTime() + 1000) : new Date(now.getTime() - FIRST_SYNC_DAYS * 86400000);
+      // testo filtert nach Verarbeitungszeit (Upload) – nachgereichte Werte aus dem Loggerspeicher kommen später;
+      // daher 1 Tag Überlappung, Doppelte werden übersprungen. Mit „since“ kann die Verwaltung nachträglich abholen.
+      let from = since ?? (last ? new Date(last.measuredAt.getTime() - 86400000) : new Date(now.getTime() - FIRST_SYNC_DAYS * 86400000));
       let added = 0;
       let received = 0;
       let channels: string[] = [];
