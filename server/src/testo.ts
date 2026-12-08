@@ -153,7 +153,7 @@ export function selectChannel(rows: TestoRow[], sensorName: string | null) {
   }
   const temp = channels.filter((c) => !c || /°c|celsius|temp/i.test(c));
   const use = temp.length === 1 ? temp : channels.length === 1 ? channels : [];
-  return { rows: rows.filter((r) => use.includes(r.channel)), channels, ambiguous: use.length === 0 };
+  return { rows: rows.filter((r) => use.includes(r.channel)), channels, ambiguous: channels.length > 0 && use.length === 0 };
 }
 
 let running = false;

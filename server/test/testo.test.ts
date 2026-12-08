@@ -36,6 +36,7 @@ describe('testo Data API', () => {
     expect(p.rows[0].measuredAt.toISOString()).toBe('2026-11-12T10:00:00.000Z');
     const sel = selectChannel(p.rows, null);
     expect(sel.rows).toHaveLength(2);
+    expect(selectChannel([], null).ambiguous).toBe(false);
     expect(selectChannel(p.rows, 'TK-Zelle').rows.map((r) => r.value)).toEqual([-19.1, -19.0]);
   });
 
