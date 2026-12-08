@@ -94,3 +94,38 @@ describe('Alarmkontakte', () => {
     await app.inject({ method: 'DELETE', url: `/api/machines/${m.id}`, headers: { cookie: admin }, payload: { reason: 'Testmaschine' } });
   });
 });
+
+describe('Push bei Alarm', () => {
+  it('sendet einmal bei Beginn und einmal bei Ende, in der Sprache des Benutzers', async () => {
+    const { notifyAlarms } = await import('../src/tempalarm.js');
+    const adminUser = await prisma.user.findFirstOrThrow({ where: { username: 'froobieadmin' } });
+    await prisma.pushSubscription.create({ data: { userId: adminUser.id, endpoint: 'https://push.example/abc', p256dh: 'x', auth: 'y' } });
+    const m = (await app.inject({ method: 'POST', url: '/api/machines', headers: { cookie: admin }, payload: { number: 97, name: 'Push-Test', tempMonitoring: true } })).json();
+    await prisma.machine.update({ where: { id: m.id }, data: { tempMax: -11 } });
+    const a = await prisma.temperatureAlarm.create({ data: { machineId: m.id, kind: 'HIGH', startedAt: new Date(), peakValue: -8, limitValue: -11 } });
+    const sent: { title: string; body: string }[] = [];
+    const send = async (msg: { title: string; body: string }, ids: number[]) => {
+      expect(ids).toContain(adminUser.id);
+      sent.push(msg);
+    };
+    await notifyAlarms(m.id, send);
+    await notifyAlarms(m.id, send);
+    expect(sent).toHaveLength(1);
+    expect(sent[0].title).toContain('Nr. 97');
+    await prisma.temperatureAlarm.update({ where: { id: a.id }, data: { endedAt: new Date() } });
+    await notifyAlarms(m.id, send);
+    await notifyAlarms(m.id, send);
+    expect(sent).toHaveLength(2);
+    await prisma.pushSubscription.deleteMany({ where: { endpoint: 'https://push.example/abc' } });
+    await app.inject({ method: 'DELETE', url: `/api/machines/${m.id}`, headers: { cookie: admin }, payload: { reason: 'Testmaschine' } });
+  });
+
+  it('Abo-Endpunkte: öffentlicher Schlüssel und Anmeldung', async () => {
+    const k = (await app.inject({ method: 'GET', url: '/api/push/public-key', headers: { cookie: admin } })).json();
+    expect(k.publicKey.length).toBeGreaterThan(40);
+    const r = await app.inject({ method: 'POST', url: '/api/push/subscribe', headers: { cookie: admin }, payload: { endpoint: 'https://push.example/def', keys: { p256dh: 'p', auth: 'a' } } });
+    expect(r.statusCode).toBe(200);
+    await app.inject({ method: 'POST', url: '/api/push/unsubscribe', headers: { cookie: admin }, payload: { endpoint: 'https://push.example/def' } });
+    expect(await prisma.pushSubscription.count({ where: { endpoint: 'https://push.example/def' } })).toBe(0);
+  });
+});

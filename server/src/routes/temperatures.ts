@@ -1,5 +1,6 @@
 import { TestoError, fetchTestoCsv, lastSync, parseTestoApiCsv, syncEveryMin, syncTesto, testoConfigured } from '../testo.js';
-import { evaluateAlarms, liveStatus } from '../tempalarm.js';
+import { evaluateAlarms, liveStatus, notifyAlarms } from '../tempalarm.js';
+import { sendPush, vapidKeys } from '../push.js';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { requireAdmin, requireAuth } from '../auth.js';
@@ -58,6 +59,7 @@ export default async function temperatureRoutes(app: FastifyInstance) {
     const m = await prisma.machine.update({ where: { id }, data });
     await audit(req.currentUser!.id, 'TEMP_SETTINGS_UPDATE', { machineId: id, before, after: data });
     await evaluateAlarms(id, { checkNoData: false });
+    await notifyAlarms(id, sendPush).catch(() => undefined);
     return { tempMin: m.tempMin, tempMax: m.tempMax, sensorName: m.sensorName, alarmDelayMin: m.alarmDelayMin, noDataMin: m.noDataMin, alarmContacts: contacts(m.alarmContacts) };
   });
 
@@ -180,6 +182,43 @@ export default async function temperatureRoutes(app: FastifyInstance) {
     });
     await audit(req.currentUser!.id, 'TEMP_ALARM_ACK', { alarm: a, correctiveAction });
     return upd;
+  });
+
+  // ---------- Push-Benachrichtigungen (pro Gerät) ----------
+  app.get('/push/public-key', { preHandler: requireAuth }, async (req) => {
+    const k = await vapidKeys();
+    const mine = await prisma.pushSubscription.count({ where: { userId: req.currentUser!.id } });
+    return { publicKey: k.publicKey, devices: mine };
+  });
+
+  app.post('/push/subscribe', { preHandler: requireAuth }, async (req) => {
+    const sub = z
+      .object({ endpoint: z.string().url().max(1000), keys: z.object({ p256dh: z.string().max(200), auth: z.string().max(100) }) })
+      .parse(req.body);
+    const ua = String(req.headers['user-agent'] ?? '').slice(0, 200);
+    await prisma.pushSubscription.upsert({
+      where: { endpoint: sub.endpoint },
+      create: { userId: req.currentUser!.id, endpoint: sub.endpoint, p256dh: sub.keys.p256dh, auth: sub.keys.auth, userAgent: ua },
+      update: { userId: req.currentUser!.id, p256dh: sub.keys.p256dh, auth: sub.keys.auth, userAgent: ua },
+    });
+    await audit(req.currentUser!.id, 'PUSH_SUBSCRIBE', { userAgent: ua });
+    return { ok: true };
+  });
+
+  app.post('/push/unsubscribe', { preHandler: requireAuth }, async (req) => {
+    const { endpoint } = z.object({ endpoint: z.string().max(1000) }).parse(req.body);
+    await prisma.pushSubscription.deleteMany({ where: { endpoint, userId: req.currentUser!.id } });
+    return { ok: true };
+  });
+
+  app.post('/push/test', { preHandler: requireAuth }, async (req) => {
+    const lang = req.currentUser!.language;
+    const msg = {
+      de: { title: '🔔 Testbenachrichtigung', body: 'Benachrichtigungen funktionieren auf diesem Gerät.' },
+      en: { title: '🔔 Test notification', body: 'Notifications work on this device.' },
+      es: { title: '🔔 Notificación de prueba', body: 'Las notificaciones funcionan en este dispositivo.' },
+    }[lang as 'de'] ?? { title: '🔔 Test', body: 'OK' };
+    return sendPush({ ...msg, url: '/live', tag: 'test' }, [req.currentUser!.id]);
   });
 
   // ---------- testo Smart Connect API ----------

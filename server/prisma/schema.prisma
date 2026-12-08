@@ -25,6 +25,7 @@ model User {
   maintenance  MaintenanceLog[]
   audits       AuditLog[]
   tempAlarmsAcked TemperatureAlarm[]
+  pushSubscriptions PushSubscription[]
 }
 
 model Machine {
@@ -239,8 +240,28 @@ model TemperatureAlarm {
   acknowledgedById Int?
   acknowledgedBy   User?     @relation(fields: [acknowledgedById], references: [id])
   correctiveAction String?
+  notifiedAt       DateTime? // Push „Alarm“ gesendet
+  endNotifiedAt    DateTime? // Push „beendet“ gesendet
   createdAt        DateTime  @default(now())
 
   @@unique([machineId, kind, startedAt])
   @@index([acknowledgedAt])
+}
+
+// Push-Benachrichtigungen (Web Push) pro Gerät
+model PushSubscription {
+  id        Int      @id @default(autoincrement())
+  userId    Int
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  endpoint  String   @unique
+  p256dh    String
+  auth      String
+  userAgent String?
+  createdAt DateTime @default(now())
+}
+
+// Einfache Einstellungen (z. B. automatisch erzeugte VAPID-Schlüssel für Web Push)
+model AppSetting {
+  key   String @id
+  value String
 }

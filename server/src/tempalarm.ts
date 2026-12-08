@@ -111,3 +111,79 @@ export function liveStatus(
   const out = (m.tempMax != null && last.value > m.tempMax) || (m.tempMin != null && last.value < m.tempMin);
   return out ? 'WARN' : 'OK';
 }
+
+const T = {
+  de: {
+    HIGH: 'Temperatur zu hoch',
+    LOW: 'Temperatur zu niedrig',
+    NO_DATA: 'Keine Messwerte',
+    since: 'seit',
+    limit: 'Grenze',
+    now: 'aktuell',
+    peak: 'Spitze',
+    ended: 'Alarm beendet',
+    back: 'Wieder im Grenzbereich',
+    data: 'Messwerte kommen wieder',
+    ack: 'Bitte in der App die Korrekturmaßnahme eintragen.',
+  },
+  en: {
+    HIGH: 'Temperature too high',
+    LOW: 'Temperature too low',
+    NO_DATA: 'No readings',
+    since: 'since',
+    limit: 'limit',
+    now: 'now',
+    peak: 'peak',
+    ended: 'Alarm ended',
+    back: 'Back within limits',
+    data: 'Readings are arriving again',
+    ack: 'Please enter the corrective action in the app.',
+  },
+  es: {
+    HIGH: 'Temperatura demasiado alta',
+    LOW: 'Temperatura demasiado baja',
+    NO_DATA: 'Sin mediciones',
+    since: 'desde',
+    limit: 'límite',
+    now: 'ahora',
+    peak: 'pico',
+    ended: 'Alarma terminada',
+    back: 'De nuevo dentro del límite',
+    data: 'Vuelven a llegar mediciones',
+    ack: 'Registra la acción correctiva en la app.',
+  },
+} as const;
+
+const fmtC = (v: number | null | undefined) => (v == null ? '–' : `${v.toFixed(1).replace('.', ',')} °C`);
+const hhmm = (d: Date) => d.toLocaleTimeString('de-DE', { timeZone: 'Europe/Berlin', hour: '2-digit', minute: '2-digit' });
+
+/** Push für neue (laufende) und beendete Alarme – je Benutzer in seiner Sprache */
+export async function notifyAlarms(machineId: number, send: (msg: { title: string; body: string; url: string; tag: string }, userIds: number[]) => Promise<unknown>) {
+  const m = await prisma.machine.findUniqueOrThrow({ where: { id: machineId } });
+  const todo = await prisma.temperatureAlarm.findMany({
+    where: { machineId, OR: [{ endedAt: null, notifiedAt: null }, { endedAt: { not: null }, notifiedAt: { not: null }, endNotifiedAt: null }] },
+  });
+  if (todo.length === 0) return;
+  const users = await prisma.user.findMany({ where: { active: true, pushSubscriptions: { some: {} } }, select: { id: true, language: true } });
+  const last = await prisma.temperatureReading.findFirst({ where: { machineId }, orderBy: { measuredAt: 'desc' } });
+  for (const a of todo) {
+    const starting = a.endedAt == null;
+    for (const lang of ['de', 'en', 'es'] as const) {
+      const ids = users.filter((u) => (T[u.language as 'de'] ? u.language : 'de') === lang).map((u) => u.id);
+      if (ids.length === 0) continue;
+      const t = T[lang];
+      const kind = t[a.kind as 'HIGH'];
+      const title = starting ? `🚨 ${kind} – Nr. ${m.number} ${m.name}` : `✅ ${t.ended} – Nr. ${m.number} ${m.name}`;
+      const body = starting
+        ? a.kind === 'NO_DATA'
+          ? `${t.since} ${hhmm(a.startedAt)}. ${t.ack}`
+          : `${t.since} ${hhmm(a.startedAt)} · ${t.limit} ${fmtC(a.limitValue)} · ${t.now} ${fmtC(last?.value)} · ${t.peak} ${fmtC(a.peakValue)}. ${t.ack}`
+        : `${a.kind === 'NO_DATA' ? t.data : t.back} (${hhmm(a.endedAt!)}) · ${t.now} ${fmtC(last?.value)}`;
+      await send({ title, body, url: '/live', tag: `alarm-${a.id}` }, ids).catch(() => undefined);
+    }
+    await prisma.temperatureAlarm.update({
+      where: { id: a.id },
+      data: starting ? { notifiedAt: new Date() } : { endNotifiedAt: new Date() },
+    });
+  }
+}

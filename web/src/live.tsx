@@ -5,6 +5,7 @@ import { Link } from 'react-router-dom';
 import { api } from './api';
 import { Loading, useAuth, useErrorText, useLoad, useToast } from './components';
 import type { Contact } from './temperature';
+import { PushToggle } from './push';
 
 interface Alarm {
   id: number;
@@ -167,6 +168,7 @@ export function LivePage() {
           </>
         )}
       </p>
+      <PushToggle />
       {!data.testo && <div className="alert info">{t('testoNotConfigured')}</div>}
       {data.machines.length === 0 && <div className="alert info">{t('noTempMachines')}</div>}
       {data.machines.map((m) => {
