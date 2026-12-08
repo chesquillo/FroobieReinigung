@@ -52,6 +52,7 @@ model Machine {
   sensorName   String?
   alarmDelayMin Int     @default(15) // Alarm erst, wenn Grenzwert so lange über-/unterschritten
   noDataMin    Int      @default(60) // Alarm, wenn so lange keine Messwerte ankommen
+  alarmContacts String? // JSON: [{ name, phone, email }] – Alarmkette (wer wird bei Temperaturalarm informiert)
   tempAlarms   TemperatureAlarm[]
   temperatures TemperatureReading[]
   tempImports  TemperatureImport[]

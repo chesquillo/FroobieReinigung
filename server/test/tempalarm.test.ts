@@ -76,3 +76,21 @@ describe('Temperaturalarme', () => {
     await app.inject({ method: 'DELETE', url: `/api/machines/${mid}`, headers: { cookie: admin }, payload: { reason: 'Testmaschine' } });
   });
 });
+
+describe('Alarmkontakte', () => {
+  it('speichert Kontakte und prüft Telefon/E-Mail', async () => {
+    const m = (await app.inject({ method: 'POST', url: '/api/machines', headers: { cookie: admin }, payload: { number: 96, name: 'Kontakt-Test', tempMonitoring: true } })).json();
+    const bad = await app.inject({ method: 'PATCH', url: `/api/machines/${m.id}/temperature-settings`, headers: { cookie: admin }, payload: { alarmContacts: [{ name: 'X', phone: 'abc', email: '' }] } });
+    expect(bad.statusCode).toBe(400);
+    const ok = await app.inject({
+      method: 'PATCH',
+      url: `/api/machines/${m.id}/temperature-settings`,
+      headers: { cookie: admin },
+      payload: { alarmContacts: [{ name: 'QM', phone: '+49 7531 123456', email: 'qm@example.com' }, { name: '', phone: '', email: '' }] },
+    });
+    expect(ok.json().alarmContacts).toEqual([{ name: 'QM', phone: '+49 7531 123456', email: 'qm@example.com' }]);
+    const live = (await app.inject({ method: 'GET', url: '/api/temperature/live', headers: { cookie: admin } })).json();
+    expect(live.machines.find((x: { id: number }) => x.id === m.id).contacts).toHaveLength(1);
+    await app.inject({ method: 'DELETE', url: `/api/machines/${m.id}`, headers: { cookie: admin }, payload: { reason: 'Testmaschine' } });
+  });
+});

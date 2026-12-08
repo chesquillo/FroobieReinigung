@@ -13,6 +13,14 @@ function dayStartUtc(date: string) {
   const [y, m, d] = date.split('-').map(Number);
   return localToUtc(y, m, d, 0, 0, 0);
 }
+function contacts(json: string | null): { name: string; phone: string; email: string }[] {
+  try {
+    return json ? JSON.parse(json) : [];
+  } catch {
+    return [];
+  }
+}
+
 function addDays(date: string, n: number) {
   const d = new Date(date + 'T12:00:00Z');
   d.setUTCDate(d.getUTCDate() + n);
@@ -30,17 +38,27 @@ export default async function temperatureRoutes(app: FastifyInstance) {
         sensorName: z.string().trim().max(150).nullable(),
         alarmDelayMin: z.coerce.number().int().min(0).max(720),
         noDataMin: z.coerce.number().int().min(15).max(2880),
+        alarmContacts: z
+          .array(
+            z.object({
+              name: z.string().trim().max(100).default(''),
+              phone: z.string().trim().max(40).regex(/^[+0-9 ()/-]*$/, 'INVALID_PHONE').default(''),
+              email: z.union([z.string().trim().email().max(150), z.literal('')]).default(''),
+            }),
+          )
+          .max(10)
+          .transform((l) => JSON.stringify(l.filter((c) => c.name || c.phone || c.email))),
       })
       .partial()
       .parse(req.body);
     const before = await prisma.machine.findUniqueOrThrow({
       where: { id },
-      select: { tempMin: true, tempMax: true, sensorName: true, alarmDelayMin: true, noDataMin: true },
+      select: { tempMin: true, tempMax: true, sensorName: true, alarmDelayMin: true, noDataMin: true, alarmContacts: true },
     });
     const m = await prisma.machine.update({ where: { id }, data });
     await audit(req.currentUser!.id, 'TEMP_SETTINGS_UPDATE', { machineId: id, before, after: data });
     await evaluateAlarms(id, { checkNoData: false });
-    return { tempMin: m.tempMin, tempMax: m.tempMax, sensorName: m.sensorName, alarmDelayMin: m.alarmDelayMin, noDataMin: m.noDataMin };
+    return { tempMin: m.tempMin, tempMax: m.tempMax, sensorName: m.sensorName, alarmDelayMin: m.alarmDelayMin, noDataMin: m.noDataMin, alarmContacts: contacts(m.alarmContacts) };
   });
 
   // Import einer Exportdatei (CSV/TXT) – doppelte Zeitpunkte werden übersprungen
@@ -129,6 +147,7 @@ export default async function temperatureRoutes(app: FastifyInstance) {
         tempMax: m.tempMax,
         alarmDelayMin: m.alarmDelayMin,
         noDataMin: m.noDataMin,
+        contacts: contacts(m.alarmContacts),
         status: liveStatus(m, last, alarms, now),
         last: last ? { t: last.measuredAt, v: last.value } : null,
         readings: recent.map((r) => ({ t: r.measuredAt, v: r.value })),
@@ -164,7 +183,7 @@ export default async function temperatureRoutes(app: FastifyInstance) {
   });
 
   // ---------- testo Smart Connect API ----------
-  app.get('/testo/status', { preHandler: requireAdmin }, async () => ({ configured: testoConfigured(), lastSync }));
+  app.get('/testo/status', { preHandler: requireAdmin }, async () => ({ configured: testoConfigured(), lastSync, syncEveryMin: syncEveryMin() }));
 
   app.post('/testo/sync', { preHandler: requireAdmin }, async (req, reply) => {
     try {
@@ -191,6 +210,9 @@ export default async function temperatureRoutes(app: FastifyInstance) {
         rows: parsed.reduce((n, p) => n + p.rows.length, 0),
         invalid: parsed.reduce((n, p) => n + p.invalid, 0),
         channels: [...new Set(parsed.flatMap((p) => p.rows.map((r) => r.channel)))].slice(0, 30),
+        latest: parsed
+          .flatMap((p) => p.rows)
+          .reduce<{ measuredAt: Date; value: number } | null>((a, r) => (!a || r.measuredAt > a.measuredAt ? r : a), null),
       };
     } catch (e) {
       if (e instanceof TestoError) return reply.code(400).send({ error: e.code, detail: e.detail ?? null, trail });
@@ -222,7 +244,7 @@ export default async function temperatureRoutes(app: FastifyInstance) {
     const from = q.from ?? to;
     const m = await prisma.machine.findUniqueOrThrow({
       where: { id },
-      select: { tempMin: true, tempMax: true, sensorName: true, alarmDelayMin: true, noDataMin: true },
+      select: { tempMin: true, tempMax: true, sensorName: true, alarmDelayMin: true, noDataMin: true, alarmContacts: true },
     });
     const readings = await prisma.temperatureReading.findMany({
       where: { machineId: id, measuredAt: { gte: dayStartUtc(from), lt: dayStartUtc(addDays(to, 1)) } },
@@ -299,6 +321,7 @@ export default async function temperatureRoutes(app: FastifyInstance) {
       from,
       to,
       ...m,
+      alarmContacts: contacts(m.alarmContacts),
       intervalMinutes: typical ? Math.round(typical / 60000) : null,
       stats,
       readings: chart.map((r) => ({ t: r.measuredAt, v: r.value })),

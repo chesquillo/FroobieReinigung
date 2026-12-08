@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import { api } from './api';
 import { Loading, useAuth, useErrorText, useLoad, useToast } from './components';
+import type { Contact } from './temperature';
 
 interface Alarm {
   id: number;
@@ -24,6 +25,7 @@ interface LiveMachine {
   tempMax: number | null;
   alarmDelayMin: number;
   noDataMin: number;
+  contacts: Contact[];
   status: 'OK' | 'WARN' | 'ALARM' | 'NO_DATA' | 'NO_LIMITS';
   last: { t: string; v: number } | null;
   readings: { t: string; v: number }[];
@@ -206,6 +208,26 @@ export function LivePage() {
               {t('last6h')}
             </p>
             {open.length > 0 && <h3>⚠ {t('openAlarms')}</h3>}
+            {open.some((a) => !a.endedAt) && m.contacts.length > 0 && (
+              <div className="card danger">
+                <strong>📞 {t('alarmContacts')}</strong>
+                {m.contacts.map((c, i) => (
+                  <div key={i} className="row mt" style={{ gap: 6, flexWrap: 'wrap' }}>
+                    <span>{c.name}</span>
+                    {c.phone && (
+                      <a className="btn small" href={`tel:${c.phone.replace(/[^+0-9]/g, '')}`}>
+                        📞 {c.phone}
+                      </a>
+                    )}
+                    {c.email && (
+                      <a className="btn small secondary" href={`mailto:${c.email}?subject=${encodeURIComponent(`Temperaturalarm Nr. ${m.number} ${m.name}`)}`}>
+                        ✉ {c.email}
+                      </a>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
             {open.map((a) => (
               <AlarmItem key={a.id} a={a} canAck={admin} onDone={reload} />
             ))}

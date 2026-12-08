@@ -11,6 +11,7 @@ interface TempData {
   sensorName: string | null;
   alarmDelayMin?: number;
   noDataMin?: number;
+  alarmContacts?: Contact[];
   intervalMinutes: number | null;
   stats: { count: number; min: number | null; max: number | null; avg: number | null; outOfLimit: number };
   readings: { t: string; v: number }[];
@@ -135,9 +136,62 @@ function TempChart({ data, from, to }: { data: TempData; from: string; to: strin
 }
 
 /** Temperaturüberwachung einer Anlage (z. B. Tiefkühlzelle): Diagramm, Tageswerte, Import (Admin). */
+export interface Contact {
+  name: string;
+  phone: string;
+  email: string;
+}
+
 interface TestoStatus {
   configured: boolean;
+  syncEveryMin?: number;
   lastSync: { at: string; ok: boolean; error?: string; results?: { number: number; added: number; ambiguous: boolean; channels: string[] }[] } | null;
+}
+
+/** Alarmkette: wer wird bei Temperaturalarm informiert (Anzeige mit Anruf-/Mail-Link) */
+function ContactsEditor({ machineId, initial, onSaved }: { machineId: number; initial: Contact[]; onSaved: () => void }) {
+  const { t } = useTranslation();
+  const toast = useToast();
+  const errText = useErrorText();
+  const [list, setList] = useState<Contact[] | null>(null);
+  const [error, setError] = useState('');
+  const rows = list ?? (initial.length ? initial : [{ name: '', phone: '', email: '' }]);
+  const set = (i: number, k: keyof Contact, v: string) => setList(rows.map((c, j) => (j === i ? { ...c, [k]: v } : c)));
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    try {
+      await api.patch(`/machines/${machineId}/temperature-settings`, { alarmContacts: rows });
+      toast(t('saved'));
+      setList(null);
+      onSaved();
+    } catch (err) {
+      setError(errText(err));
+    }
+  };
+  return (
+    <form onSubmit={save} className="mt">
+      <h3>📞 {t('alarmContacts')}</h3>
+      <p className="small muted">{t('alarmContactsHint')}</p>
+      {error && <div className="alert error">{error}</div>}
+      {rows.map((c, i) => (
+        <div key={i} className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr)) auto', gap: 6, marginBottom: 6 }}>
+          <input placeholder={t('contactName')} value={c.name} onChange={(e) => set(i, 'name', e.target.value)} />
+          <input type="tel" placeholder="+49 …" value={c.phone} onChange={(e) => set(i, 'phone', e.target.value)} />
+          <input type="email" placeholder="name@froobie.de" value={c.email} onChange={(e) => set(i, 'email', e.target.value)} />
+          <button type="button" className="btn ghost small" onClick={() => setList(rows.filter((_, j) => j !== i))} aria-label="✕">
+            ✕
+          </button>
+        </div>
+      ))}
+      <div className="row" style={{ gap: 6 }}>
+        <button type="button" className="btn ghost small" onClick={() => setList([...rows, { name: '', phone: '', email: '' }])}>
+          + {t('addContact')}
+        </button>
+        <button className="btn small">{t('save')}</button>
+      </div>
+    </form>
+  );
 }
 
 /** testo Smart Connect: Status, manueller Abruf, Verbindungsprüfung */
@@ -163,8 +217,15 @@ function TestoBox({ onSynced }: { onSynced: () => void }) {
         );
         onSynced();
       } else {
-        const r = await api.get<unknown>('/testo/diagnose');
-        setOut(JSON.stringify(r, null, 2));
+        const r = await api.get<{ rows: number; channels: string[]; latest: { measuredAt: string; value: number } | null }>('/testo/diagnose');
+        setOut(
+          `✓ ${t('testoOk')}\n` +
+            t('testoDiagRows', { n: r.rows }) +
+            (r.latest
+              ? `\n${t('lastReading')}: ${r.latest.value.toFixed(1).replace('.', ',')} °C – ${new Date(r.latest.measuredAt).toLocaleString('de-DE', { timeZone: 'Europe/Berlin' })}`
+              : '') +
+            `\n${t('testoChannels', { n: r.channels.length })}`,
+        );
       }
     } catch (err) {
       setError(errText(err));
@@ -181,7 +242,7 @@ function TestoBox({ onSynced }: { onSynced: () => void }) {
         <div className="alert info">{t('testoNotConfigured')}</div>
       ) : (
         <>
-          <p className="small muted">{t('testoHint')}</p>
+          <p className="small muted">{t('testoHint', { n: data.syncEveryMin ?? 10 })}</p>
           {data.lastSync && (
             <p className="small">
               {t('testoLastSync')}: {new Date(data.lastSync.at).toLocaleString()} – {data.lastSync.ok ? '✓' : `⚠ ${data.lastSync.error}`}
@@ -198,7 +259,7 @@ function TestoBox({ onSynced }: { onSynced: () => void }) {
         </>
       )}
       {error && <div className="alert error mt">{error}</div>}
-      {out && <pre className="small mt" style={{ whiteSpace: 'pre-wrap', maxHeight: 300, overflow: 'auto' }}>{out}</pre>}
+      {out && <div className="alert ok mt" style={{ whiteSpace: 'pre-line' }}>{out}</div>}
     </>
   );
 }
@@ -401,6 +462,7 @@ export function TemperaturePanel({ machineId, admin = false }: { machineId: numb
             <button className="btn" style={{ alignSelf: 'end' }}>{t('save')}</button>
           </form>
           <p className="small muted">{t('tempLimitHint')}</p>
+          <ContactsEditor machineId={machineId} initial={data.alarmContacts ?? []} onSaved={reload} />
 
           {data.imports.length > 0 && (
             <>
