@@ -4,6 +4,7 @@ import { LangSwitcher, Loading, useAuth } from './components';
 import { LoginPage, RegisterPage } from './pages/Auth';
 import { HomePage, MachinePage, MyRecordsPage, ProfilePage, RecordPage, ScanPage } from './pages/Worker';
 import { CalendarPage } from './calendar';
+import { AlarmBanner, LivePage } from './live';
 import { AdminLayout, DashboardPage, IncidentsPage, MachineAdminPage, MachinesAdminPage, MaintenancePage, ReportsPage, UsersPage } from './pages/Admin';
 
 function RequireAuth({ admin = false }: { admin?: boolean }) {
@@ -28,12 +29,17 @@ function Shell() {
         <LangSwitcher />
       </header>
       <main className="container">
+        <AlarmBanner />
         <Outlet />
       </main>
       <nav className="bottomnav">
         <NavLink to="/" end>
           <span className="ico">🧽</span>
           {t('today')}
+        </NavLink>
+        <NavLink to="/live">
+          <span className="ico">🌡</span>
+          {t('live')}
         </NavLink>
         <NavLink to="/my">
           <span className="ico">📋</span>
@@ -65,6 +71,7 @@ export default function App() {
           <Route path="/" element={<HomePage />} />
           <Route path="/machine/:id" element={<MachinePage />} />
           <Route path="/my" element={<MyRecordsPage />} />
+          <Route path="/live" element={<LivePage />} />
           <Route path="/record/:id" element={<RecordPage />} />
           <Route path="/profile" element={<ProfilePage />} />
           <Route element={<RequireAuth admin />}>

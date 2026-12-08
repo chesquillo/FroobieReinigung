@@ -9,6 +9,8 @@ interface TempData {
   tempMin: number | null;
   tempMax: number | null;
   sensorName: string | null;
+  alarmDelayMin?: number;
+  noDataMin?: number;
   intervalMinutes: number | null;
   stats: { count: number; min: number | null; max: number | null; avg: number | null; outOfLimit: number };
   readings: { t: string; v: number }[];
@@ -226,7 +228,7 @@ export function TemperaturePanel({ machineId, admin = false }: { machineId: numb
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
   const [error, setError] = useState('');
-  const [limits, setLimits] = useState<{ tempMin: string; tempMax: string; sensorName: string } | null>(null);
+  const [limits, setLimits] = useState<{ tempMin: string; tempMax: string; sensorName: string; alarmDelayMin: string; noDataMin: string } | null>(null);
 
   if (!data) return null;
   if (!admin && data.readings.length === 0 && !data.lastReading) return null;
@@ -239,6 +241,8 @@ export function TemperaturePanel({ machineId, admin = false }: { machineId: numb
     tempMin: data.tempMin?.toString() ?? '',
     tempMax: data.tempMax?.toString() ?? '',
     sensorName: data.sensorName ?? '',
+    alarmDelayMin: String(data.alarmDelayMin ?? 15),
+    noDataMin: String(data.noDataMin ?? 60),
   };
 
   const importFile = async (input: HTMLInputElement) => {
@@ -272,6 +276,8 @@ export function TemperaturePanel({ machineId, admin = false }: { machineId: numb
         tempMin: num(lim.tempMin),
         tempMax: num(lim.tempMax),
         sensorName: lim.sensorName.trim() || null,
+        alarmDelayMin: Number(lim.alarmDelayMin) || 0,
+        noDataMin: Number(lim.noDataMin) || 60,
       });
       toast(t('saved'));
       setLimits(null);
@@ -383,6 +389,14 @@ export function TemperaturePanel({ machineId, admin = false }: { machineId: numb
             <label>
               {t('sensor')}
               <input value={lim.sensorName} onChange={(e) => setLimits({ ...lim, sensorName: e.target.value })} />
+            </label>
+            <label>
+              {t('alarmDelayMin')}
+              <input inputMode="numeric" value={lim.alarmDelayMin} onChange={(e) => setLimits({ ...lim, alarmDelayMin: e.target.value })} />
+            </label>
+            <label>
+              {t('noDataMin')}
+              <input inputMode="numeric" value={lim.noDataMin} onChange={(e) => setLimits({ ...lim, noDataMin: e.target.value })} />
             </label>
             <button className="btn" style={{ alignSelf: 'end' }}>{t('save')}</button>
           </form>

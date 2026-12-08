@@ -1,4 +1,5 @@
-import { TestoError, fetchTestoCsv, lastSync, parseTestoApiCsv, syncTesto, testoConfigured } from '../testo.js';
+import { TestoError, fetchTestoCsv, lastSync, parseTestoApiCsv, syncEveryMin, syncTesto, testoConfigured } from '../testo.js';
+import { evaluateAlarms, liveStatus } from '../tempalarm.js';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { requireAdmin, requireAuth } from '../auth.js';
@@ -27,16 +28,19 @@ export default async function temperatureRoutes(app: FastifyInstance) {
         tempMin: z.coerce.number().min(-100).max(150).nullable(),
         tempMax: z.coerce.number().min(-100).max(150).nullable(),
         sensorName: z.string().trim().max(150).nullable(),
+        alarmDelayMin: z.coerce.number().int().min(0).max(720),
+        noDataMin: z.coerce.number().int().min(15).max(2880),
       })
       .partial()
       .parse(req.body);
     const before = await prisma.machine.findUniqueOrThrow({
       where: { id },
-      select: { tempMin: true, tempMax: true, sensorName: true },
+      select: { tempMin: true, tempMax: true, sensorName: true, alarmDelayMin: true, noDataMin: true },
     });
     const m = await prisma.machine.update({ where: { id }, data });
     await audit(req.currentUser!.id, 'TEMP_SETTINGS_UPDATE', { machineId: id, before, after: data });
-    return { tempMin: m.tempMin, tempMax: m.tempMax, sensorName: m.sensorName };
+    await evaluateAlarms(id, { checkNoData: false });
+    return { tempMin: m.tempMin, tempMax: m.tempMax, sensorName: m.sensorName, alarmDelayMin: m.alarmDelayMin, noDataMin: m.noDataMin };
   });
 
   // Import einer Exportdatei (CSV/TXT) – doppelte Zeitpunkte werden übersprungen
@@ -99,6 +103,66 @@ export default async function temperatureRoutes(app: FastifyInstance) {
     },
   );
 
+  // ---------- Live-Anzeige und Alarme ----------
+  app.get('/temperature/live', { preHandler: requireAuth }, async () => {
+    const now = new Date();
+    const machines = await prisma.machine.findMany({ where: { tempMonitoring: true, archivedAt: null }, orderBy: { number: 'asc' } });
+    const out = [];
+    for (const m of machines) {
+      const last = await prisma.temperatureReading.findFirst({ where: { machineId: m.id }, orderBy: { measuredAt: 'desc' } });
+      const recent = await prisma.temperatureReading.findMany({
+        where: { machineId: m.id, measuredAt: { gte: new Date(now.getTime() - 6 * 3600_000) } },
+        orderBy: { measuredAt: 'asc' },
+        select: { measuredAt: true, value: true },
+      });
+      const alarms = await prisma.temperatureAlarm.findMany({
+        where: { machineId: m.id, OR: [{ endedAt: null }, { acknowledgedAt: null }, { startedAt: { gte: new Date(now.getTime() - 30 * 86400_000) } }] },
+        orderBy: { startedAt: 'desc' },
+        take: 30,
+        include: { acknowledgedBy: { select: { fullName: true } } },
+      });
+      out.push({
+        id: m.id,
+        number: m.number,
+        name: m.name,
+        tempMin: m.tempMin,
+        tempMax: m.tempMax,
+        alarmDelayMin: m.alarmDelayMin,
+        noDataMin: m.noDataMin,
+        status: liveStatus(m, last, alarms, now),
+        last: last ? { t: last.measuredAt, v: last.value } : null,
+        readings: recent.map((r) => ({ t: r.measuredAt, v: r.value })),
+        alarms: alarms.map((a) => ({ ...a, acknowledgedBy: a.acknowledgedBy?.fullName ?? null })),
+      });
+    }
+    return { now, testo: testoConfigured(), syncEveryMin: syncEveryMin(), lastSync: lastSync && { at: lastSync.at, ok: lastSync.ok, error: lastSync.error ?? null }, machines: out };
+  });
+
+  // für das Warnbanner: offene bzw. noch nicht quittierte Alarme
+  app.get('/temperature/alarm-status', { preHandler: requireAuth }, async () => {
+    const alarms = await prisma.temperatureAlarm.findMany({
+      where: { OR: [{ endedAt: null }, { acknowledgedAt: null }], machine: { archivedAt: null, tempMonitoring: true } },
+      select: { id: true, kind: true, endedAt: true, acknowledgedAt: true, machine: { select: { number: true, name: true } } },
+    });
+    return { active: alarms.filter((a) => !a.endedAt).length, unacknowledged: alarms.filter((a) => !a.acknowledgedAt).length, alarms };
+  });
+
+  // Quittieren mit Korrekturmaßnahme (IFS 4.14 / HACCP: Abweichung + Maßnahme dokumentieren)
+  app.post('/temperature-alarms/:id/ack', { preHandler: requireAdmin }, async (req, reply) => {
+    const { id } = idParam.parse(req.params);
+    const { correctiveAction } = z.object({ correctiveAction: z.string().trim().max(2000).default('') }).parse(req.body ?? {});
+    if (correctiveAction.length < 5) return reply.code(400).send({ error: 'CORRECTIVE_ACTION_REQUIRED' });
+    const a = await prisma.temperatureAlarm.findUnique({ where: { id } });
+    if (!a) return reply.code(404).send({ error: 'NOT_FOUND' });
+    if (a.acknowledgedAt) return reply.code(409).send({ error: 'ALREADY_ACKNOWLEDGED' });
+    const upd = await prisma.temperatureAlarm.update({
+      where: { id },
+      data: { acknowledgedAt: new Date(), acknowledgedById: req.currentUser!.id, correctiveAction },
+    });
+    await audit(req.currentUser!.id, 'TEMP_ALARM_ACK', { alarm: a, correctiveAction });
+    return upd;
+  });
+
   // ---------- testo Smart Connect API ----------
   app.get('/testo/status', { preHandler: requireAdmin }, async () => ({ configured: testoConfigured(), lastSync }));
 
@@ -158,7 +222,7 @@ export default async function temperatureRoutes(app: FastifyInstance) {
     const from = q.from ?? to;
     const m = await prisma.machine.findUniqueOrThrow({
       where: { id },
-      select: { tempMin: true, tempMax: true, sensorName: true },
+      select: { tempMin: true, tempMax: true, sensorName: true, alarmDelayMin: true, noDataMin: true },
     });
     const readings = await prisma.temperatureReading.findMany({
       where: { machineId: id, measuredAt: { gte: dayStartUtc(from), lt: dayStartUtc(addDays(to, 1)) } },

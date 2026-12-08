@@ -64,7 +64,7 @@ describe('Temperatur-API', () => {
       payload: { tempMax: -18, tempMin: null, sensorName: 'T2_54720325' },
     });
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual({ tempMin: null, tempMax: -18, sensorName: 'T2_54720325' });
+    expect(res.json()).toMatchObject({ tempMin: null, tempMax: -18, sensorName: 'T2_54720325' });
     const log = await prisma.auditLog.findFirst({ where: { action: 'TEMP_SETTINGS_UPDATE' }, orderBy: { id: 'desc' } });
     expect(log).toBeTruthy();
   });

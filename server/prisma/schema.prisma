@@ -24,6 +24,7 @@ model User {
   incidents    Incident[]
   maintenance  MaintenanceLog[]
   audits       AuditLog[]
+  tempAlarmsAcked TemperatureAlarm[]
 }
 
 model Machine {
@@ -49,6 +50,9 @@ model Machine {
   tempMin      Float?
   tempMax      Float?
   sensorName   String?
+  alarmDelayMin Int     @default(15) // Alarm erst, wenn Grenzwert so lange über-/unterschritten
+  noDataMin    Int      @default(60) // Alarm, wenn so lange keine Messwerte ankommen
+  tempAlarms   TemperatureAlarm[]
   temperatures TemperatureReading[]
   tempImports  TemperatureImport[]
   idlePeriods  MachineIdle[]
@@ -217,4 +221,25 @@ model MachineIdle {
   createdAt   DateTime @default(now())
 
   @@index([machineId, from])
+}
+
+// Temperaturalarme (Grenzwertverletzung oder fehlende Messwerte) mit Quittierung und Korrekturmaßnahme
+model TemperatureAlarm {
+  id               Int       @id @default(autoincrement())
+  machineId        Int
+  machine          Machine   @relation(fields: [machineId], references: [id], onDelete: Cascade)
+  kind             String // HIGH | LOW | NO_DATA
+  startedAt        DateTime
+  lastOutAt        DateTime?
+  endedAt          DateTime?
+  peakValue        Float?
+  limitValue       Float?
+  acknowledgedAt   DateTime?
+  acknowledgedById Int?
+  acknowledgedBy   User?     @relation(fields: [acknowledgedById], references: [id])
+  correctiveAction String?
+  createdAt        DateTime  @default(now())
+
+  @@unique([machineId, kind, startedAt])
+  @@index([acknowledgedAt])
 }

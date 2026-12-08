@@ -2,6 +2,7 @@
 // Ablauf laut testo: POST /v2/measurements (Zeitraum in UTC) → GET /v2/measurements/{uuid} bis „Completed“
 // → CSV-Dateien aus data_urls herunterladen. Der Schlüssel steht NUR in der Umgebungsvariablen TESTO_API_KEY.
 import { audit, prisma } from './lib.js';
+import { evaluateAlarms } from './tempalarm.js';
 
 const BASE = process.env.TESTO_API_BASE || 'https://data-api.eu.smartconnect.testo.com';
 const pollMs = () => Number(process.env.TESTO_POLL_MS) || 3000;
@@ -191,6 +192,7 @@ export async function syncTesto(userId: number | null, since?: Date) {
       if (added > 0 || ambiguous) {
         await audit(userId, 'TEMP_TESTO_SYNC', { machineId: m.id, added, received, ambiguous, channels: channels.slice(0, 20) });
       }
+      await evaluateAlarms(m.id, { checkNoData: true });
       results.push({ machineId: m.id, number: m.number, added, received, ambiguous, channels: channels.slice(0, 20), trail });
     }
     lastSync = { at: new Date(), ok: true, results };
@@ -238,13 +240,23 @@ async function storeReadings(machineId: number, rows: TestoRow[], userId: number
   return fresh.length;
 }
 
-/** Hintergrundabruf alle 3 Stunden (erster Lauf 1 Minute nach dem Start) */
+export const syncEveryMin = () => Math.max(5, Number(process.env.TESTO_SYNC_MINUTES) || 10);
+
+/** Hintergrundabruf alle 10 Minuten (≈ 4.300 Anfragen/Monat, testo-Limit 10.000); erster Lauf 1 Minute nach dem Start */
 export function startTestoScheduler(log: (msg: string) => void) {
   if (!testoConfigured()) return;
   const run = () =>
     syncTesto(null)
-      .then((r) => log(`testo sync ok: ${JSON.stringify(r.map(({ trail: _t, ...x }) => x))}`))
-      .catch((e) => log(`testo sync error: ${e instanceof TestoError ? e.code : e}`));
+      .then((r) => {
+        const added = r.reduce((n, x) => n + x.added, 0);
+        if (added) log(`testo sync ok: +${added}`);
+      })
+      .catch(async (e) => {
+        log(`testo sync error: ${e instanceof TestoError ? e.code : e}`);
+        // auch ohne testo-Antwort „keine Messwerte“ erkennen
+        const ms = await prisma.machine.findMany({ where: { tempMonitoring: true, archivedAt: null }, select: { id: true } });
+        for (const m of ms) await evaluateAlarms(m.id, { checkNoData: true }).catch(() => undefined);
+      });
   setTimeout(run, 60_000);
-  setInterval(run, 3 * 3600_000);
+  setInterval(run, syncEveryMin() * 60_000);
 }
