@@ -133,6 +133,74 @@ function TempChart({ data, from, to }: { data: TempData; from: string; to: strin
 }
 
 /** Temperaturüberwachung einer Anlage (z. B. Tiefkühlzelle): Diagramm, Tageswerte, Import (Admin). */
+interface TestoStatus {
+  configured: boolean;
+  lastSync: { at: string; ok: boolean; error?: string; results?: { number: number; added: number; ambiguous: boolean; channels: string[] }[] } | null;
+}
+
+/** testo Smart Connect: Status, manueller Abruf, Verbindungsprüfung */
+function TestoBox({ onSynced }: { onSynced: () => void }) {
+  const { t } = useTranslation();
+  const errText = useErrorText();
+  const { data, reload } = useLoad<TestoStatus>('/testo/status');
+  const [busy, setBusy] = useState('');
+  const [out, setOut] = useState('');
+  const [error, setError] = useState('');
+  if (!data) return null;
+  const run = async (kind: 'sync' | 'diagnose') => {
+    setBusy(kind);
+    setError('');
+    setOut('');
+    try {
+      if (kind === 'sync') {
+        const r = await api.post<{ results: { number: number; added: number; ambiguous: boolean; channels: string[] }[] }>('/testo/sync', {});
+        setOut(
+          r.results
+            .map((x) => `Nr. ${x.number}: ${t('testoAdded', { n: x.added })}${x.ambiguous ? ` – ⚠ ${t('testoAmbiguous')}: ${x.channels.join(' / ')}` : ''}`)
+            .join('\n'),
+        );
+        onSynced();
+      } else {
+        const r = await api.get<unknown>('/testo/diagnose');
+        setOut(JSON.stringify(r, null, 2));
+      }
+    } catch (err) {
+      setError(errText(err));
+    } finally {
+      setBusy('');
+      reload();
+    }
+  };
+  return (
+    <>
+      <hr />
+      <h3>🔗 testo Smart Connect</h3>
+      {!data.configured ? (
+        <div className="alert info">{t('testoNotConfigured')}</div>
+      ) : (
+        <>
+          <p className="small muted">{t('testoHint')}</p>
+          {data.lastSync && (
+            <p className="small">
+              {t('testoLastSync')}: {new Date(data.lastSync.at).toLocaleString()} – {data.lastSync.ok ? '✓' : `⚠ ${data.lastSync.error}`}
+            </p>
+          )}
+          <div className="row" style={{ gap: 6 }}>
+            <button className="btn small" disabled={!!busy} onClick={() => run('sync')}>
+              {busy === 'sync' ? t('loading') : `⟳ ${t('testoSyncNow')}`}
+            </button>
+            <button className="btn small ghost" disabled={!!busy} onClick={() => run('diagnose')}>
+              {busy === 'diagnose' ? t('loading') : `🩺 ${t('testoDiagnose')}`}
+            </button>
+          </div>
+        </>
+      )}
+      {error && <div className="alert error mt">{error}</div>}
+      {out && <pre className="small mt" style={{ whiteSpace: 'pre-wrap', maxHeight: 300, overflow: 'auto' }}>{out}</pre>}
+    </>
+  );
+}
+
 export function TemperaturePanel({ machineId, admin = false }: { machineId: number; admin?: boolean }) {
   const { t, i18n } = useTranslation();
   const toast = useToast();
@@ -290,6 +358,7 @@ export function TemperaturePanel({ machineId, admin = false }: { machineId: numb
         </p>
       )}
 
+      {admin && <TestoBox onSynced={reload} />}
       {admin && (
         <>
           <hr />

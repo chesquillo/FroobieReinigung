@@ -2,11 +2,13 @@ import os from 'node:os';
 import { buildApp } from './app.js';
 import { config } from './lib.js';
 import { seed } from './seed.js';
+import { startTestoScheduler } from './testo.js';
 
 await seed();
 
 const app = await buildApp({ logger: true });
 await app.listen({ port: config.port, host: '0.0.0.0' });
+startTestoScheduler((msg) => app.log.info(msg));
 
 const ips = Object.values(os.networkInterfaces())
   .flat()

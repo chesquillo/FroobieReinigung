@@ -1,3 +1,4 @@
+import { TestoError, fetchTestoCsv, lastSync, parseTestoApiCsv, syncTesto, testoConfigured } from '../testo.js';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { requireAdmin, requireAuth } from '../auth.js';
@@ -97,6 +98,40 @@ export default async function temperatureRoutes(app: FastifyInstance) {
       return { ...imp, invalidLines: parsed.invalidLines, column: parsed.column ?? null };
     },
   );
+
+  // ---------- testo Smart Connect API ----------
+  app.get('/testo/status', { preHandler: requireAdmin }, async () => ({ configured: testoConfigured(), lastSync }));
+
+  app.post('/testo/sync', { preHandler: requireAdmin }, async (req, reply) => {
+    try {
+      return { results: await syncTesto(req.currentUser!.id) };
+    } catch (e) {
+      if (e instanceof TestoError) return reply.code(400).send({ error: e.code, detail: e.detail ?? null });
+      throw e;
+    }
+  });
+
+  // Diagnose: letzte 3 Stunden abrufen und Aufbau der CSV zeigen (ohne zu speichern)
+  app.get('/testo/diagnose', { preHandler: requireAdmin }, async (req, reply) => {
+    const trail: string[] = [];
+    try {
+      const until = new Date();
+      const texts = await fetchTestoCsv(new Date(until.getTime() - 3 * 3600_000), until, trail);
+      const parsed = texts.map((t) => parseTestoApiCsv(t));
+      return {
+        trail,
+        files: texts.length,
+        sample: texts.map((t) => t.split(/\r?\n/).slice(0, 6)),
+        columns: parsed.map((p) => p.columns),
+        rows: parsed.reduce((n, p) => n + p.rows.length, 0),
+        invalid: parsed.reduce((n, p) => n + p.invalid, 0),
+        channels: [...new Set(parsed.flatMap((p) => p.rows.map((r) => r.channel)))].slice(0, 30),
+      };
+    } catch (e) {
+      if (e instanceof TestoError) return reply.code(400).send({ error: e.code, detail: e.detail ?? null, trail });
+      throw e;
+    }
+  });
 
   // Fehlimport rückgängig machen (nur mit Begründung, protokolliert)
   app.delete('/temperature-imports/:id', { preHandler: requireAdmin }, async (req, reply) => {
