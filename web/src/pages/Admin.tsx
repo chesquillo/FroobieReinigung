@@ -1,4 +1,5 @@
 import { TemperaturePanel } from '../temperature';
+import { DriveBackupCard } from '../drivebackup';
 import { IdleEditor, MissedTab, skipText } from '../calendar';
 import { useEffect, useState } from 'react';
 import { Link, NavLink, Outlet, useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -1069,6 +1070,7 @@ export function ReportsPage() {
           </div>
         ))}
       </div>
+      <DriveBackupCard />
     </>
   );
 }

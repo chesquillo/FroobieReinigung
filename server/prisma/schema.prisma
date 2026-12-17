@@ -116,6 +116,8 @@ model CleaningRecord {
   status      String       @default("OK") // OK | WITH_ISSUES
   lateEntry   Boolean      @default(false) // nachträglich dokumentiert (completedAt = Zeitpunkt der Unterschrift)
   lateReason  String?
+  driveSyncedAt DateTime? // in Google Drive gesichert
+  driveFileId String?
   steps       RecordStep[]
   incidents   Incident[]
 

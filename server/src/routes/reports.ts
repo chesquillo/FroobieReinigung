@@ -1,8 +1,9 @@
 import { loadSkipper } from '../calendar.js';
+import { callScript, folderIdFrom, getCfg, saveCfg, scriptSource, syncDrive } from '../drivebackup.js';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { requireAdmin } from '../auth.js';
-import { addDays, dateInTz, LANGS, localName, prisma, todayStr, timeInTz, type Lang } from '../lib.js';
+import { addDays, audit, dateInTz, LANGS, localName, prisma, todayStr, timeInTz, type Lang } from '../lib.js';
 import { isStrictOn, machineTasks, planAppliesOn } from '../services.js';
 import {
   cleaningReportPdf,
@@ -69,6 +70,52 @@ function csvCell(v: unknown) {
 }
 
 export default async function reportRoutes(app: FastifyInstance) {
+  // ---------- Google-Drive-Sicherung ----------
+  const driveStatus = async () => {
+    const cfg = await getCfg();
+    const [synced, pending] = await Promise.all([
+      prisma.cleaningRecord.count({ where: { driveSyncedAt: { not: null } } }),
+      prisma.cleaningRecord.count({ where: { driveSyncedAt: null } }),
+    ]);
+    return { url: cfg.url, folderId: cfg.folderId, lastOkAt: cfg.lastOkAt ?? null, lastError: cfg.lastError ?? null, lastErrorAt: cfg.lastErrorAt ?? null, synced, pending };
+  };
+  app.get('/backup/drive', { preHandler: requireAdmin }, driveStatus);
+  app.get('/backup/drive/script', { preHandler: requireAdmin }, async (_req, reply) =>
+    reply.type('text/plain; charset=utf-8').send(scriptSource(await getCfg())),
+  );
+  app.put('/backup/drive', { preHandler: requireAdmin }, async (req, reply) => {
+    const body = z.object({ url: z.string().trim().max(500).optional(), folder: z.string().trim().max(500).optional() }).parse(req.body);
+    const patch: Record<string, string | null> = {};
+    if (body.folder !== undefined) {
+      const id = folderIdFrom(body.folder);
+      if (!id) return reply.code(400).send({ error: 'DRIVE_FOLDER_INVALID' });
+      patch.folderId = id;
+    }
+    if (body.url !== undefined) {
+      if (body.url && !/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(body.url)) return reply.code(400).send({ error: 'DRIVE_URL_INVALID' });
+      patch.url = body.url || null;
+    }
+    await saveCfg(patch);
+    await audit(req.currentUser!.id, 'DRIVE_BACKUP_CONFIG', patch);
+    return driveStatus();
+  });
+  app.post('/backup/drive/test', { preHandler: requireAdmin }, async (_req, reply) => {
+    try {
+      const r = await callScript(await getCfg(), { action: 'ping' });
+      return { ok: true, folder: r.folder };
+    } catch (e) {
+      return reply.code(400).send({ error: 'DRIVE_TEST_FAILED', detail: (e as Error).message });
+    }
+  });
+  app.post('/backup/drive/sync', { preHandler: requireAdmin }, async (_req, reply) => {
+    try {
+      return await syncDrive();
+    } catch (e) {
+      return reply.code(400).send({ error: 'DRIVE_SYNC_FAILED', detail: (e as Error).message });
+    }
+  });
+
+
   // Versäumte Reinigungen einer Maschine (für Nachtrag / „kein Produktionstag“ / „nicht benutzt“)
   app.get('/machines/:id/missed', { preHandler: requireAdmin }, async (req) => {
     const { id } = z.object({ id: z.coerce.number().int() }).parse(req.params);

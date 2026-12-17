@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { requireAdmin, requireAuth } from '../auth.js';
 import { addDays, audit, dateInTz, localName, prisma, stepText, todayStr } from '../lib.js';
+import { syncDriveSoon } from '../drivebackup.js';
 import { isStrictOn, planAppliesOn, stepsFor } from '../services.js';
 
 const createSchema = z.object({
@@ -109,6 +110,7 @@ export default async function recordRoutes(app: FastifyInstance) {
     if (lateEntry) {
       await audit(me.id, 'RECORD_LATE_ENTRY', { recordId: record.id, machineId: plan.machineId, planId: plan.id, date, reason: data.lateReason });
     }
+    syncDriveSoon();
     return { id: record.id, status, lateEntry };
   });
 
